@@ -419,6 +419,7 @@
     New: 'info', Accepted: 'info', Arranging: 'warn', Billed: 'ok', Rejected: 'bad', Off: 'neutral', 'All in stock': 'ok', 'Not stocked': 'bad', 'Limited stock': 'warn', 'Not in stock': 'bad',
     Verified: 'ok', 'Needs check': 'warn', OK: 'ok', Check: 'warn', Error: 'bad', AI: 'info', OCR: 'info', CSV: 'info', Manual: 'neutral',
     Matched: 'ok', Mismatch: 'warn', 'Not in 2B': 'bad', 'Not in books': 'warn', 'e-Way bill': 'info', 'e-Invoice': 'info',
+    High: 'bad', Monthly: 'info', Resolved: 'ok', Contacted: 'info', Interested: 'info', Documents: 'warn', Onboarded: 'ok', Preparing: 'info', Submitted: 'warn', Won: 'ok', 'Contract active': 'ok',
     Blocked: 'bad', Upcoming: 'info', Ended: 'neutral', Claimed: 'warn', 'Score A': 'ok', 'Score B': 'info', 'Score C': 'warn', 'Score D': 'bad',
   };
   const pill = s => `<span class="pill ${PILL[s] || (/^Short/.test(s) || / short$/.test(s) ? 'warn' : 'neutral')}">${esc(s)}</span>`;
@@ -459,8 +460,8 @@
   // ---------- Navigation ----------
   const NAV = [
     { group: 'Dashboard', items: [['overview', 'Overview', 'grid']] },
-    { group: 'Sales', items: [['sales', 'Sales', 'trend'], ['returns', 'Sales Returns', 'undo'], ['inquiries', 'Enquiries', 'chat'], ['chemorders', 'Chemist Orders', 'cart'], ['customers', 'Customers', 'user'], ['chemists', 'Onboard Chemists', 'store'], ['team', 'Sales Team', 'user']] },
-    { group: 'Accounts', items: [['ledger', 'Party Ledger', 'book'], ['itc', 'GST / ITC Match', 'file']] },
+    { group: 'Sales', items: [['sales', 'Sales', 'trend'], ['returns', 'Sales Returns', 'undo'], ['inquiries', 'Enquiries', 'chat'], ['chemorders', 'Chemist Orders', 'cart'], ['customers', 'Customers', 'user'], ['chemists', 'Onboard Chemists', 'store'], ['leads', 'Leads', 'store'], ['complaints', 'Complaints', 'alert'], ['tenders', 'Tenders & RC', 'file'], ['team', 'Sales Team', 'user']] },
+    { group: 'Accounts', items: [['ledger', 'Party Ledger', 'book'], ['itc', 'GST / ITC Match', 'file'], ['expenses', 'Expenses & P&L', 'rupee']] },
     { group: 'Inventory', items: [['stock', 'Stock Details', 'box'], ['products', 'Products & Masters', 'pill'], ['recalls', 'Recalls & NSQ', 'alert']] },
     { group: 'Directory', items: [['hospitals', 'Hospital Directory', 'hospital'], ['doctors', 'Doctors Directory', 'doctor']] },
   { group: 'Purchase', items: [['purchase', 'Purchase', 'cart'], ['billentry', 'Bill Upload / Entry', 'spark'], ['suppliers', 'Supplier Details', 'truck'], ['orders', 'Purchase Orders', 'clipboard'], ['grn', 'Goods Receipt (GRN)', 'check'], ['invoices', 'Purchase Invoices', 'file'], ['preturns', 'Purchase Returns', 'undo'], ['schemes', 'Schemes & Claims', 'spark']] },
@@ -482,6 +483,10 @@
     schemes: 'Company schemes, free goods and claims on your sales',
     itc: 'Your purchase bills matched with GSTR-2B — input tax credit at risk',
     team: 'Salesmen and MRs — areas, targets, collections and commission',
+    leads: 'New chemists to win — follow-ups and onboarding',
+    complaints: 'Complaints from chemists and customers, with reply-by dates',
+    tenders: 'Government tenders, EMD and rate contracts',
+    expenses: 'Expenses by head and the net profit of each month',
     stock: 'Batch-wise stock in bill format',
     products: 'Products, companies, categories and forms',
     purchase: 'Purchase summary across suppliers',
@@ -504,7 +509,7 @@
       grn: db.grns.filter(g => !g.invoiced).length,
       billentry: entry && entry.lines.length ? '•' : 0,
       chemorders: chemOrders.filter(o => o.status === 'New').length,
-      agents: (db.approvals || []).filter(a => a.status === 'Pending' && a.kind !== 'briefing').length,
+      agents: (db.approvals || []).filter(a => a.status === 'Pending' && a.kind !== 'briefing' && !(a.snoozeUntil > todayIso)).length,
       recalls: (db.approvals || []).filter(a => a.status === 'Pending' && a.kind === 'recall').length,
     };
     $('#nav').innerHTML = NAV.map(g => `
@@ -2275,7 +2280,7 @@ Copy text exactly as printed. Use an empty string for anything that is not print
     }
     if (!Array.isArray(d.inquiries)) d.inquiries = [];
     if (!Array.isArray(d.returns)) d.returns = [];
-    ['approvals', 'agentLog', 'reminders', 'purchaseReturns', 'recalls', 'schemes', 'schemeClaims', 'visits', 'gstr2b', 'tempLog', 'auditLog', 'staff'].forEach(k => { if (!Array.isArray(d[k])) d[k] = []; });
+    ['approvals', 'agentLog', 'reminders', 'purchaseReturns', 'recalls', 'schemes', 'schemeClaims', 'visits', 'gstr2b', 'tempLog', 'auditLog', 'staff', 'expenses', 'complaints', 'leads', 'tenders'].forEach(k => { if (!Array.isArray(d[k])) d[k] = []; });
     // Delivery tracking (added later): bills made before it count as delivered
     if (!d.deliveryRev) { (d.sales || []).forEach(s => { if (!s.delivered) s.delivered = s.date; }); d.deliveryRev = 1; }
     if (d.settings && !d.settings.profile) d.settings.profile = {};
@@ -3692,7 +3697,7 @@ Copy text exactly as printed. Use an empty string for anything that is not print
   ACTIONS['hook-del'] = hid => { const c = intCfg('custom'); const h = (c.hooks || []).find(x => x.id === hid); if (!h) return; confirmModal(`Delete ${h.name}?`, 'This cannot be undone.', 'Delete', () => { c.hooks = c.hooks.filter(x => x !== h); if (SERVER) api('PUT', `api/secrets/${encodeURIComponent('custom:' + h.id)}`, { fields: { key: null } }).then(loadSecretMask).catch(() => {}); return `${h.name} deleted.`; }); };
   ACTIONS['hook-test'] = async hid => { save(); try { const r = await api('POST', `api/int/test/${encodeURIComponent('custom:' + hid)}`, {}); toast(r.msg || (r.ok ? 'OK' : 'Failed')); } catch (err) { toast(err.message); } };
   ACTIONS['empty-data'] = () => confirmModal('Start with empty data?', 'All products, stock, chemists, customers, suppliers, bills, orders, returns, enquiries and doctors are removed. Your business details, profile, settings, integrations and the hospital directory are kept. Download a backup first if you may need the sample data. This cannot be undone.', 'Start empty', () => {
-    Object.assign(db, { products: [], batches: [], chemists: [], suppliers: [], sales: [], pos: [], grns: [], pinvoices: [], customers: [], inquiries: [], returns: [], doctors: [], approvals: [], agentLog: [], reminders: [], purchaseReturns: [], recalls: [], schemes: [], schemeClaims: [], visits: [], gstr2b: [], tempLog: [], auditLog: [], staff: [] });
+    Object.assign(db, { products: [], batches: [], chemists: [], suppliers: [], sales: [], pos: [], grns: [], pinvoices: [], customers: [], inquiries: [], returns: [], doctors: [], approvals: [], agentLog: [], reminders: [], purchaseReturns: [], recalls: [], schemes: [], schemeClaims: [], visits: [], gstr2b: [], tempLog: [], auditLog: [], staff: [], expenses: [], complaints: [], leads: [], tenders: [] });
     db.settings.demo = false; entry = null; Object.keys(listState).forEach(k => delete listState[k]);
     return 'Data cleared — you are starting fresh.';
   });
@@ -4069,17 +4074,18 @@ Message:
       ${useList({
         key: 'approvals', title: 'Approvals',
         actions: actBtn('agents-run-all', '', 'Run all agents now', 'ghost'),
-        tabs: [{ id: 'pend', label: 'Waiting', filter: a => a.status === 'Pending' && a.kind !== 'briefing' }, { id: 'Done', label: 'Done', filter: a => a.status === 'Done' }, { id: 'Dismissed', label: 'Dismissed', filter: a => a.status === 'Dismissed' }, { id: 'all', label: 'All' }],
+        tabs: [{ id: 'pend', label: 'Waiting', filter: a => a.status === 'Pending' && a.kind !== 'briefing' && !isSnoozed(a) }, { id: 'snz', label: 'Snoozed', filter: a => a.status === 'Pending' && isSnoozed(a) }, { id: 'Done', label: 'Done', filter: a => a.status === 'Done' }, { id: 'Dismissed', label: 'Dismissed', filter: a => a.status === 'Dismissed' }, { id: 'all', label: 'All' }],
         filters: [{ k: 'agent', label: 'Agent', options: Object.entries(AGENT_DEFS).map(([k, v]) => [k, v.name]), test: (a, v) => a.agent === v }],
-        rows: () => [...(db.approvals || [])].sort((a, b) => (b.updated || b.created).localeCompare(a.updated || a.created)),
+        // Waiting items most urgent first (Approvals Triage); the rest newest first
+        rows: () => { const tri = agentCfg('triage').enabled; return [...(db.approvals || [])].sort((a, b) => (tri && a.status === 'Pending' && b.status === 'Pending' ? apprPriority(b) - apprPriority(a) : 0) || (b.updated || b.created).localeCompare(a.updated || a.created)); },
         text: a => [a.title, ...(a.detail || [])].join(' '),
         empty: 'Nothing waiting. Agents put purchase orders, payment reminders and alerts here for you to approve.',
         columns: [
           { h: 'Agent', c: a => `<span class="agent-tag">${icon(AGENT_DEFS[a.agent]?.icon || 'spark')}${esc(agentName(a.agent))}</span>` },
-          { h: 'Item', c: a => `<span class="strong">${esc(a.title)}</span>${(a.detail || []).slice(0, 3).map(l => `<div class="small muted">${esc(l)}</div>`).join('')}${a.note ? `<div class="small">${esc(a.note)}</div>` : ''}` },
+          { h: 'Item', c: a => `${a.status === 'Pending' && agentCfg('triage').enabled && apprPriority(a) >= 70 ? pill('High') + ' ' : ''}<span class="strong">${esc(a.title)}</span>${(a.detail || []).slice(0, 3).map(l => `<div class="small muted">${esc(l)}</div>`).join('')}${a.note ? `<div class="small">${esc(a.note)}</div>` : ''}` },
           { h: 'When', c: a => `<span class="small">${new Date(a.updated || a.created).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>` },
           { h: 'Status', c: a => pill(a.status === 'Pending' ? 'Waiting' : a.status) },
-          { h: '', c: a => a.status !== 'Pending' ? '' : rowActs(actBtn('appr-open', a.id, APPR_LABEL[a.kind] || 'Open', 'primary'), a.kind === 'returnadvice' ? actBtn('view-return', a.payload.no, 'View', 'ghost') : '', a.kind === 'info' ? actBtn('appr-done', a.id, 'Done', 'ghost') : '', actBtn('appr-dismiss', a.id, 'Dismiss', 'ghost')) },
+          { h: '', c: a => a.status !== 'Pending' ? '' : rowActs(actBtn('appr-open', a.id, APPR_LABEL[a.kind] || 'Open', 'primary'), a.kind === 'returnadvice' ? actBtn('view-return', a.payload.no, 'View', 'ghost') : '', a.kind === 'info' ? actBtn('appr-done', a.id, 'Done', 'ghost') : '', isSnoozed(a) ? actBtn('appr-unsnooze', a.id, 'Wake up', 'ghost') : actBtn('appr-snooze', a.id, 'Snooze', 'ghost'), actBtn('appr-dismiss', a.id, 'Dismiss', 'ghost')) },
         ],
       })}
       <div class="int-grid">${Object.keys(AGENT_DEFS).map(id => agentCard(id, false)).join('')}</div>
@@ -4531,6 +4537,12 @@ Message:
       reorder: actBtn('reorder-open', '', 'Usual orders', 'ghost'),
       salesteam: '<button type="button" class="btn sm ghost" data-nav="team">Sales team</button>',
       wainbox: actBtn('wa-inbox', '', 'Open inbox', 'ghost'),
+      backup: actBtn('backup-open', '', SERVER ? 'Backups' : 'Download backup', 'ghost'),
+      expenses: actBtn('exp-new', '', 'Add expense', 'ghost') + '<button type="button" class="btn sm ghost" data-nav="expenses">P&amp;L</button>',
+      complaints: actBtn('cmp-new', '', 'New complaint', 'ghost') + '<button type="button" class="btn sm ghost" data-nav="complaints">Complaints</button>',
+      leads: '<button type="button" class="btn sm ghost" data-nav="leads">Leads</button>',
+      rxinsight: actBtn('rx-report', '', 'Prescriptions', 'ghost'),
+      tenders: '<button type="button" class="btn sm ghost" data-nav="tenders">Tenders</button>',
     })[id] || '';
   }
   const APPR_LABEL = { po: 'Review PO', reminder: 'Send reminder', briefing: 'Share', price: 'Apply new rate', returnadvice: 'Approve return', claim: 'Review claim', followup: 'Send message', lost: 'Mark lost', statement: 'Send statement', bankmatch: 'Record payment', info: 'Open' };
@@ -6491,6 +6503,528 @@ Only include confident matches. A brand name alone is not enough: the ingredient
     if (e.target.matches('#mform #f-pid') && $('#subsOut')) { const pid = e.target.value, p = prod(pid), s = substitutes(pid); $('#subsOut').innerHTML = !p ? '' : !p.salt ? '<span class="bad-text">This product has no salt / composition saved — add it in Products & Masters.</span>' : s.length ? miniTable([{ h: 'Substitute', c: x => `<span class="strong">${esc(x.name)}</span><div class="small muted">${esc(company(x.companyId)?.name || '')} · ${esc(x.pack || '')}</div>` }, { h: 'In stock', r: 1, c: x => qty(sellableQty(x.id)) }, { h: 'Rate', r: 1, c: x => money2(x.ptr) }, { h: 'MRP', r: 1, c: x => money2(x.mrp) }], s) : `No other product with “${esc(p.salt)}” (${esc(p.form || '')}) is in stock.`; }
   });
 
+  // =====================================================================
+  // Phase 7 agents: Approvals Triage, Auto Backup, Expenses & Net Profit, Complaint Desk,
+  // Lead & Onboarding Pipeline, Prescription Insights, Tender & Rate Contract
+  // =====================================================================
+  const partyKeyOpts = (cur = '') => `<option value="">Choose…</option><optgroup label="Chemists">${db.chemists.map(c => [c.id, c.name]).sort(byName).map(([v, l]) => `<option value="chemist|${esc(v)}" ${cur === 'chemist|' + v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</optgroup><optgroup label="Customers">${(db.customers || []).map(c => [c.id, c.name]).sort(byName).map(([v, l]) => `<option value="customer|${esc(v)}" ${cur === 'customer|' + v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</optgroup>`;
+  const partyFromKey = k => { const [type, id] = String(k || '').split('|'); return type === 'chemist' && chem(id) ? { type, id, p: chem(id) } : type === 'customer' && custById(id) ? { type, id, p: custById(id) } : null; };
+
+  // ----- Approvals Triage -----
+  const TRIAGE_KIND = { recall: 100, itchold: 75, complaint: 70, dispatch: 60, tender: 60, returnadvice: 55, gstdocs: 55, reminder: 50, paylist: 50, claim: 45, schemeclaim: 45, subs: 45, creditlimit: 40, bankmatch: 40, po: 35, price: 35, reorder: 35, refill: 30, followup: 30, teamplan: 30, leadfu: 25, leadadd: 20, clearance: 25, expadd: 20, statement: 20, visit: 15, promo: 10, review: 10 };
+  const TRIAGE_AGENT = { recall: 100, coldchain: 85, compliance: 80, h1: 70, gstr2b: 70, complaints: 70, tenders: 60, audit: 45, backup: 60 };
+  const isSnoozed = a => !!a.snoozeUntil && a.snoozeUntil > todayIso;
+  function apprPriority(a) {
+    if (a.kind === 'briefing' || a.kind === 'triage') return 0;
+    const urgent = /expir|overdue|not filed|above the|outside|blocked|unusual|past its|closes|below zero|below purchase|at risk|backup/i.test(a.title);
+    // Alerts count high only when they say something is wrong; reminders and suggestions stay low
+    let p = a.kind === 'info' ? (urgent ? TRIAGE_AGENT[a.agent] ?? 45 : Math.min(30, TRIAGE_AGENT[a.agent] ?? 25)) : (TRIAGE_KIND[a.kind] ?? 30);
+    const amts = [a.title, ...(a.detail || [])].join(' ').match(/₹\s?[\d,]+(\.\d+)?/g) || [];
+    const amt = Math.max(0, ...amts.map(cleanNum));
+    if (amt > 1) p += Math.min(25, Math.log10(amt) * 4);
+    p += Math.min(15, Math.max(0, -daysFrom(String(a.created || todayIso).slice(0, 10))) * 1.5);
+    if (urgent) p += 10;
+    return Math.round(p);
+  }
+  ACTIONS['appr-snooze'] = id => { const a = approvalById(id); if (!a) return; const n = agentCfg('triage').snoozeDays || 7; a.snoozeUntil = addDays(todayIso, n); logAgent('manual', `Snoozed for ${n} days: ${a.title}`); refresh(); toast(`Snoozed until ${fmtDate(a.snoozeUntil)}.`); };
+  ACTIONS['appr-unsnooze'] = id => { const a = approvalById(id); if (!a) return; delete a.snoozeUntil; refresh(); };
+  function runTriageAgent() {
+    const c = agentCfg('triage'); const keep = new Set(); let made = 0;
+    const pend = db.approvals.filter(a => a.status === 'Pending' && !['briefing', 'triage'].includes(a.kind) && !isSnoozed(a)).map(a => ({ a, p: apprPriority(a) })).sort((x, y) => y.p - x.p);
+    if (pend.length) made += p4Add('triage', keep, { key: 'triage:' + todayIso, kind: 'triage', title: `Today’s top ${Math.min(c.top, pend.length)} of ${pend.length} waiting`, detail: pend.slice(0, c.top).map(x => `${agentName(x.a.agent)}: ${x.a.title}`), payload: { ids: pend.slice(0, c.top).map(x => x.a.id) } });
+    const since = addDays(todayIso, -c.statDays);
+    Object.keys(AGENT_DEFS).forEach(id => {
+      const xs = db.approvals.filter(a => a.agent === id && String(a.done || '').slice(0, 10) >= since && (a.status === 'Done' || (a.status === 'Dismissed' && !a.note)));
+      if (xs.length < c.minItems) return;
+      const dis = xs.filter(a => a.status === 'Dismissed').length;
+      if (dis / xs.length >= c.dismissPct / 100) made += p4Add('triage', keep, { key: 'triage:noisy:' + id, kind: 'info', title: `You dismiss ${Math.round(dis / xs.length * 100)}% of ${agentName(id)}’s items`, detail: [`${dis} of ${xs.length} in the last ${c.statDays} days`, 'Change its settings, or turn it off if you do not need it.'], payload: { act: ['agent-config', id] } }, 30);
+    });
+    closeStale('triage', keep);
+    return { made, summary: `${pend.length} waiting · ${pend.filter(x => x.p >= 70).length} high priority` };
+  }
+  function triageModal(a) {
+    const items = (a.payload.ids || []).map(approvalById).filter(x => x && x.status === 'Pending');
+    openModal({
+      title: a.title, size: 'lg', submitLabel: 'Mark read',
+      body: `<div class="small muted">Most urgent first: money or licence at risk, how much money, how old.</div>${miniTable([
+        { h: 'Item', c: x => `${apprPriority(x) >= 70 ? pill('High') + ' ' : ''}<span class="strong">${esc(x.title)}</span><div class="small muted">${esc(agentName(x.agent))} · ${esc((x.detail || [])[0] || '')}</div>` },
+        { h: '', c: x => rowActs(actBtn('appr-open', x.id, APPR_LABEL[x.kind] || 'Open', 'primary'), actBtn('appr-snooze', x.id, 'Snooze', 'ghost')) },
+      ], items)}`,
+      onSubmit: () => { doneApproval(a.id, 'Read'); return 'Marked read.'; },
+    });
+  }
+
+  // ----- Auto Backup -----
+  let backups = [];
+  async function loadBackups() { if (!SERVER) return; try { backups = await api('GET', 'api/backups'); } catch { /* keep the last list */ } }
+  const kb = n => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+  ACTIONS['backup-open'] = async () => {
+    if (!SERVER) { ACTIONS['export-data'](); toast('Automatic backups need the server (node server.js) — a backup file was downloaded instead.'); return; }
+    await loadBackups();
+    openModal({
+      title: 'Server backups', size: 'lg',
+      extraFoot: '<div class="foot-left"><button type="button" class="btn primary" data-p7="bk-now">Back up now</button></div>',
+      body: `<div class="small muted">The server keeps a copy of all data once a day (before the first change of the day), for the last ${agentCfg('backup').keepDays} days, in the backups folder next to the data. Restoring first saves a copy of the current data. Bill photos and licence files stay in the browser and are not in these copies.</div>
+        ${miniTable([
+          { h: 'Backup', c: b => `<span class="strong">${fmtD(b.date)}</span><div class="small muted">${esc(b.name)}</div>` },
+          { h: 'Saved', c: b => `<span class="small">${new Date(b.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>` },
+          { h: 'Size', r: 1, c: b => kb(b.size) },
+          { h: '', c: b => rowActs(`<button type="button" class="btn sm ghost" data-p7="bk-dl" data-id="${esc(b.name)}">Download</button>`, `<button type="button" class="btn sm ghost danger" data-p7="bk-restore" data-id="${esc(b.name)}">Restore</button>`) },
+        ], backups)}`,
+    });
+  };
+  async function backupAction(kind, name) {
+    try {
+      if (kind === 'now') { const r = await api('POST', 'api/backups/now', {}); toast(`Backup saved: ${r.name}`); ACTIONS['backup-open'](); return; }
+      if (kind === 'dl') { const x = await api('GET', `api/backups/${encodeURIComponent(name)}`); downloadText(name.replace(/^db-/, 'pharma-suite-backup-'), JSON.stringify(x.data, null, 1), 'application/json'); return; }
+      if (kind === 'restore') {
+        confirmModal(`Restore ${esc(name)}?`, 'All data will go back to that day. Everything changed since then is replaced (a copy of the current data is saved first, so you can come back). Other open windows must be reloaded.', 'Restore', () => {
+          api('POST', 'api/backups/restore', { name }).then(() => { location.reload(); }).catch(err => toast(err.message));
+          return false;
+        });
+      }
+    } catch (err) { toast(err.message); }
+  }
+  function runBackupAgent() {
+    const c = agentCfg('backup'); const keep = new Set(); let made = 0;
+    if (SERVER) {
+      const last = backups[0];
+      if (!last || last.date < addDays(todayIso, -1)) made += p4Add('backup', keep, { key: 'backup:stale', kind: 'info', title: last ? `The last server backup is from ${fmtD(last.date)}` : 'No server backup yet', detail: ['The server makes one each day before the first change. Press “Back up now”, and check that the server has space to write files.'], payload: { act: ['backup-open', ''] } }, 1);
+    } else {
+      const lb = db.settings.lastBackup;
+      if (!lb || lb < addDays(todayIso, -c.remindDays)) made += p4Add('backup', keep, { key: 'backup:browser', kind: 'info', title: lb ? `Last backup downloaded ${-daysFrom(lb)} days ago` : 'No backup downloaded yet', detail: ['Your data lives only in this browser. Download a backup (Settings → Data & backups), or run the server, which backs up by itself every day.'], payload: { act: ['export-data', ''] } }, 1);
+    }
+    closeStale('backup', keep);
+    return { made, summary: SERVER ? `${backups.length} server backup(s)${backups[0] ? ` · latest ${fmtD(backups[0].date)}` : ''}` : 'Browser only — download backups by hand' };
+  }
+
+  // ----- Expenses & Net Profit -----
+  const EXP_HEADS = ['Rent', 'Salaries & wages', 'Fuel & vehicle', 'Electricity', 'Phone & internet', 'Licence & fees', 'Repairs & maintenance', 'Packing & delivery', 'Bank charges & interest', 'Office & misc.', 'Other'];
+  const monthEnd = m => iso(new Date(+m.slice(0, 4), +m.slice(5, 7), 0));
+  const expOf = m => (db.expenses || []).filter(x => x.date.slice(0, 7) === m);
+  function pnl(m) {
+    const g = sumRows(marginRows(m + '-01', monthEnd(m))), exp = round2(expOf(m).reduce((a, x) => a + x.amount, 0));
+    return { sales: g.rev, gross: g.gp, exp, net: round2(g.gp - exp) };
+  }
+  function expenseModal(x, preset = {}) {
+    const isNew = !x; x = x || { date: todayIso, head: EXP_HEADS[0], amount: '', mode: 'Cash', note: '', recurring: false, ...preset };
+    openModal({
+      title: isNew ? 'Add expense' : 'Edit expense', size: 'sm', submitLabel: isNew ? 'Add' : 'Save',
+      body: `<div class="form-grid">
+          ${field('Date', 'date', { type: 'date', value: x.date, required: true, attrs: `max="${todayIso}"` })}
+          ${field('Head', 'head', { value: x.head, options: EXP_HEADS })}
+          ${field('Amount (₹)', 'amount', { type: 'number', value: x.amount, required: true, attrs: 'min="0.01" step="0.01" inputmode="decimal"' })}
+          ${field('Paid by', 'mode', { value: x.mode, options: ['Cash', 'UPI', 'Bank / NEFT', 'Cheque', 'Card'] })}
+          ${field('Paid to / note', 'note', { value: x.note, full: true })}
+          <div class="field full"><label class="check-line"><input type="checkbox" name="recurring" ${x.recurring ? 'checked' : ''}> Every month (the agent reminds you to add it)</label></div>
+        </div>`,
+      onSubmit: d => {
+        const rec = { date: d.date, head: d.head, amount: round2(num(d.amount)), mode: d.mode, note: (d.note || '').trim(), recurring: !!d.recurring };
+        if (!(rec.amount > 0)) { toast('Enter the amount.'); return false; }
+        if (isNew) { db.expenses.push({ id: uid(), ...rec }); if (preset.approvalId) doneApproval(preset.approvalId, `Added ₹${dec(rec.amount)}`); } else Object.assign(x, rec);
+        return `${rec.head} ${money(rec.amount)} ${isNew ? 'added' : 'saved'}.`;
+      },
+    });
+  }
+  ACTIONS['exp-new'] = () => expenseModal(null);
+  ACTIONS['exp-edit'] = id => { const x = (db.expenses || []).find(e => e.id === id); if (x) expenseModal(x); };
+  ACTIONS['exp-del'] = id => { const x = (db.expenses || []).find(e => e.id === id); if (!x) return; confirmModal('Delete this expense?', `${esc(x.head)} · ${money(x.amount)} on ${fmtDate(x.date)}. This cannot be undone.`, 'Delete', () => { db.expenses = db.expenses.filter(e => e !== x); return 'Expense deleted.'; }); };
+  VIEWS.expenses = () => {
+    const m = todayIso.slice(0, 7), pm = prevMonth(), cur = pnl(m), prev = pnl(pm);
+    const heads = EXP_HEADS.map(h => ({ h, cur: expOf(m).filter(x => x.head === h).reduce((a, x) => a + x.amount, 0), prev: expOf(pm).filter(x => x.head === h).reduce((a, x) => a + x.amount, 0) })).filter(x => x.cur || x.prev);
+    const months = [...new Set((db.expenses || []).map(x => x.date.slice(0, 7)))].sort().reverse();
+    return `
+      <div class="grid g-4">
+        ${kpi('Gross profit this month', compact(cur.gross), `On sales of ${compact(cur.sales)} (before GST)`)}
+        ${kpi('Expenses this month', compact(cur.exp), `${expOf(m).length} entr${expOf(m).length === 1 ? 'y' : 'ies'}`)}
+        ${kpi('Net profit this month', compact(cur.net), `<span class="${cur.net >= prev.net ? 'up' : 'down'}">${cur.net >= prev.net ? '▲' : '▼'} ${money(Math.abs(cur.net - prev.net))}</span> vs last month`)}
+        ${kpi(`Net profit ${monthName(pm)}`, compact(prev.net), `Gross ${compact(prev.gross)} − expenses ${compact(prev.exp)}`)}
+      </div>
+      <section class="card"><div class="card-head"><h2 class="card-title">Expenses by head</h2><span class="hint">This month and last month</span></div>
+        ${miniTable([{ h: 'Head', c: x => `<span class="strong">${esc(x.h)}</span>` }, { h: monthName(m), r: 1, c: x => money(x.cur) }, { h: monthName(pm), r: 1, c: x => money(x.prev) }], heads)}</section>
+      ${useList({
+        key: 'expenses', title: 'Expenses',
+        actions: actBtn('exp-new', '', icon('plus') + 'Add expense', 'primary'),
+        filters: [{ k: 'month', label: 'Month', options: months.map(x => [x, monthName(x)]), test: (x, v) => x.date.slice(0, 7) === v }, { k: 'head', label: 'Head', options: EXP_HEADS.map(h => [h, h]), test: (x, v) => x.head === v }],
+        rows: () => [...(db.expenses || [])].sort((a, b) => b.date.localeCompare(a.date)),
+        text: x => [x.head, x.note, x.mode].join(' '),
+        empty: 'No expenses yet. Add rent, salaries, fuel, electricity and other costs to see your net profit.',
+        foot: rows => rows.length ? `<tfoot><tr><td colspan="3" class="strong">Total</td><td class="r num strong">${dec(rows.reduce((a, x) => a + x.amount, 0))}</td><td colspan="2"></td></tr></tfoot>` : '',
+        columns: [
+          { h: 'Date', c: x => fmtDate(x.date) },
+          { h: 'Head', c: x => `<span class="strong">${esc(x.head)}</span>${x.recurring ? ' ' + pill('Monthly') : ''}` },
+          { h: 'Paid to / note', c: x => `<span class="small">${esc(x.note || '')}</span><div class="small muted">${esc(x.mode || '')}</div>` },
+          { h: 'Amount', r: 1, c: x => dec(x.amount) },
+          { h: '', c: x => rowActs(actBtn('exp-edit', x.id, 'Edit', 'ghost'), actBtn('exp-del', x.id, 'Delete', 'ghost danger')) },
+        ],
+      })}`;
+  };
+  function runExpensesAgent() {
+    const c = agentCfg('expenses'); const keep = new Set(); let made = 0;
+    const add = (it, days) => { made += p4Add('expenses', keep, it, days); };
+    const m = todayIso.slice(0, 7), pm = prevMonth();
+    // Monthly expenses not added yet this month
+    const seen = new Set();
+    [...(db.expenses || [])].filter(x => x.recurring).sort((a, b) => b.date.localeCompare(a.date)).forEach(x => {
+      const k = x.head + '|' + norm(x.note); if (seen.has(k)) return; seen.add(k);
+      if (x.date.slice(0, 7) === m || (db.expenses || []).some(y => y.date.slice(0, 7) === m && y.head === x.head && norm(y.note) === norm(x.note))) return;
+      if (TODAY.getDate() < Math.min(28, +x.date.slice(8, 10))) return;
+      add({ key: `exp:add:${m}:${k}`, kind: 'expadd', title: `Add this month’s ${x.head}${x.note ? ' — ' + x.note : ''}: ${money(x.amount)}?`, detail: [`Last added ${fmtD(x.date)}`], payload: { from: x.id } }, 40);
+    });
+    if (TODAY.getDate() >= c.reportDay && ((db.expenses || []).length || db.sales.length)) {
+      const p = pnl(pm);
+      add({ key: 'exp:pnl:' + pm, kind: 'info', title: `${monthName(pm)}: net profit ${money(p.net)}`, detail: [`Sales ${money(p.sales)} (before GST) · gross profit ${money(p.gross)} · expenses ${money(p.exp)}`, (db.expenses || []).length ? '' : 'No expenses entered — add them in Expenses & P&L for a true net profit.'].filter(Boolean), payload: { go: 'expenses' } }, 40);
+      const back = [1, 2, 3].map(i => iso(new Date(TODAY.getFullYear(), TODAY.getMonth() - 1 - i, 1)).slice(0, 7));
+      EXP_HEADS.forEach(h => { const now = expOf(pm).filter(x => x.head === h).reduce((a, x) => a + x.amount, 0), avg = back.reduce((a, mm) => a + expOf(mm).filter(x => x.head === h).reduce((b, x) => b + x.amount, 0), 0) / 3; if (avg > 0 && now >= c.minAmount && now > avg * (1 + c.risePct / 100)) add({ key: `exp:rise:${pm}:${h}`, kind: 'info', title: `${h} went up to ${money(now)} in ${monthName(pm)}`, detail: [`Usually about ${money(avg)} a month`], payload: { go: 'expenses' } }, 40); });
+    }
+    closeStale('expenses', keep);
+    const p = pnl(m);
+    return { made, summary: `This month: net ${money(p.net)} (gross ${money(p.gross)} − expenses ${money(p.exp)})` };
+  }
+
+  // ----- Complaint Desk -----
+  const CMP_TYPES = ['Wrong item', 'Damaged / broken', 'Short quantity', 'Near expiry supplied', 'Late delivery', 'Rate / bill difference', 'Quality', 'Staff behaviour', 'Other'];
+  const cmpByNo = no => (db.complaints || []).find(x => x.no === no);
+  const cmpParty = x => x.party.type === 'chemist' ? chem(x.party.id) : custById(x.party.id);
+  const cmpOverdue = x => x.status === 'Open' && x.due < todayIso;
+  function complaintModal(x) {
+    const isNew = !x, c = agentCfg('complaints');
+    x = x || { date: todayIso, type: CMP_TYPES[0], party: { type: '', id: '' }, saleNo: '', productId: '', details: '', due: addDays(todayIso, c.slaDays) };
+    openModal({
+      title: isNew ? 'New complaint' : `Edit ${x.no}`, size: 'lg', submitLabel: isNew ? 'Save complaint' : 'Save',
+      body: `<div class="form-grid">
+          <div class="field"><label for="f-cParty">From *</label><select id="f-cParty" name="cParty" required>${partyKeyOpts(x.party.type ? `${x.party.type}|${x.party.id}` : '')}</select></div>
+          ${field('Date', 'date', { type: 'date', value: x.date, required: true, attrs: `max="${todayIso}"` })}
+          ${field('Type', 'type', { value: x.type, options: CMP_TYPES })}
+          ${field('Bill no. (optional)', 'saleNo', { value: x.saleNo, attrs: 'list="dl-salenos" placeholder="SMS-…"' })}
+          ${field('Item (optional)', 'productId', { value: x.productId, options: [['', '—'], ...[...db.products].sort((a, b) => a.name.localeCompare(b.name)).map(p => [p.id, p.name])] })}
+          ${field('Reply by', 'due', { type: 'date', value: x.due, required: true })}
+          <div class="field full"><label for="f-details">What happened *</label><textarea id="f-details" name="details" rows="3" required>${esc(x.details)}</textarea></div>
+        </div><datalist id="dl-salenos">${db.sales.slice(-300).map(s => `<option value="${esc(s.no)}">`).join('')}</datalist>`,
+      onSubmit: d => {
+        const pt = partyFromKey(d.cParty); if (!pt) { toast('Choose who complained.'); return false; }
+        if (!String(d.details || '').trim()) { toast('Write what happened.'); return false; }
+        const rec = { date: d.date, type: d.type, party: { type: pt.type, id: pt.id }, saleNo: (d.saleNo || '').trim().toUpperCase(), productId: d.productId || '', details: d.details.trim(), due: d.due };
+        if (isNew) { const no = nextNum('CMP-', db.complaints, 1001); db.complaints.push({ no, status: 'Open', ...rec }); logAgent('complaints', `${no} from ${pt.p.name}: ${rec.type}`); return `${no} saved — reply by ${fmtDate(rec.due)}.`; }
+        Object.assign(x, rec); return `${x.no} saved.`;
+      },
+    });
+  }
+  function resolveModal(no, approvalId) {
+    const x = cmpByNo(no); if (!x) return;
+    openModal({
+      title: `Resolve ${x.no}`, size: 'lg', submitLabel: 'Mark resolved',
+      body: `${detailGrid([['From', esc(cmpParty(x)?.name || '')], ['Type', esc(x.type)], ['Bill', esc(x.saleNo || '—')], ['Item', esc(prod(x.productId)?.name || '—')], ['Date', fmtDate(x.date)], ['Reply by', fmtDate(x.due)]])}
+        <div class="small"><b>Complaint:</b> ${esc(x.details)}</div>
+        <div class="form-grid"><div class="field full"><label for="f-resolution">What was done *</label><textarea id="f-resolution" name="resolution" rows="3" required placeholder="e.g. Replaced 2 strips, credit note given">${esc(x.resolution || '')}</textarea></div>
+          <div class="field full"><label class="check-line"><input type="checkbox" name="mkReturn"> Open a sales return next (goods coming back / credit note)</label></div></div>`,
+      onSubmit: d => {
+        if (!String(d.resolution || '').trim()) { toast('Write what was done.'); return false; }
+        Object.assign(x, { status: 'Resolved', resolution: d.resolution.trim(), resolvedOn: todayIso });
+        if (approvalId) doneApproval(approvalId, 'Resolved');
+        logAgent('complaints', `${x.no} resolved`);
+        if (d.mkReturn) setTimeout(() => ACTIONS['new-return'](), 0);
+        return `${x.no} resolved.`;
+      },
+    });
+  }
+  ACTIONS['cmp-new'] = () => complaintModal(null);
+  ACTIONS['cmp-edit'] = no => { const x = cmpByNo(no); if (x) complaintModal(x); };
+  ACTIONS['cmp-resolve'] = no => resolveModal(no, '');
+  ACTIONS['cmp-del'] = no => { const x = cmpByNo(no); if (!x) return; confirmModal(`Delete ${x.no}?`, 'This cannot be undone.', 'Delete', () => { db.complaints = db.complaints.filter(y => y !== x); return `${x.no} deleted.`; }); };
+  VIEWS.complaints = () => {
+    const cs = db.complaints || [], open = cs.filter(x => x.status === 'Open'), m = todayIso.slice(0, 7);
+    const res = cs.filter(x => x.resolvedOn), avg = res.length ? Math.round(res.reduce((a, x) => a + dayDiff(x.resolvedOn, x.date), 0) / res.length) : 0;
+    return `
+      <div class="grid g-4">
+        ${kpi('Open complaints', qty(open.length), `${open.filter(cmpOverdue).length} past the reply date`)}
+        ${kpi('Resolved this month', qty(res.filter(x => x.resolvedOn.slice(0, 7) === m).length), `${cs.filter(x => x.date.slice(0, 7) === m).length} received this month`)}
+        ${kpi('Average days to resolve', qty(avg), `${res.length} resolved in all`)}
+        ${kpi('Most common', esc(Object.entries(cs.filter(x => x.date >= addDays(todayIso, -90)).reduce((a, x) => (a[x.type] = (a[x.type] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1])[0]?.[0] || '—'), 'Last 90 days')}
+      </div>
+      ${useList({
+        key: 'complaints', title: 'Complaints',
+        actions: actBtn('cmp-new', '', icon('plus') + 'New complaint', 'primary'),
+        tabs: [{ id: 'open', label: 'Open', filter: x => x.status === 'Open' }, { id: 'late', label: 'Past reply date', filter: cmpOverdue }, { id: 'done', label: 'Resolved', filter: x => x.status === 'Resolved' }, { id: 'all', label: 'All' }],
+        filters: [{ k: 'type', label: 'Type', options: CMP_TYPES.map(t => [t, t]), test: (x, v) => x.type === v }],
+        rows: () => [...cs].sort((a, b) => b.date.localeCompare(a.date)),
+        text: x => [x.no, cmpParty(x)?.name, x.type, x.saleNo, prod(x.productId)?.name, x.details, x.resolution].join(' '),
+        empty: 'No complaints recorded.',
+        columns: [
+          { h: 'No.', c: x => `<span class="strong">${esc(x.no)}</span><div class="small muted">${fmtDate(x.date)}</div>` },
+          { h: 'From', c: x => esc(cmpParty(x)?.name || '—') },
+          { h: 'Complaint', c: x => `<span class="strong">${esc(x.type)}</span>${x.saleNo ? ` · ${esc(x.saleNo)}` : ''}${x.productId ? ` · ${esc(prod(x.productId)?.name || '')}` : ''}<div class="small">${esc(x.details)}</div>${x.resolution ? `<div class="small ok-text">${esc(x.resolution)}</div>` : ''}` },
+          { h: 'Reply by', c: x => `<span class="${cmpOverdue(x) ? 'bad-text strong' : ''}">${fmtDate(x.due)}</span>` },
+          { h: 'Status', c: x => pill(x.status) },
+          { h: '', c: x => rowActs(x.status === 'Open' ? actBtn('cmp-resolve', x.no, 'Resolve', 'primary') : '', actBtn('cmp-edit', x.no, 'Edit', 'ghost'), actBtn('cmp-del', x.no, 'Delete', 'ghost danger')) },
+        ],
+      })}`;
+  };
+  function runComplaintsAgent() {
+    const c = agentCfg('complaints'); const keep = new Set(); let made = 0;
+    const add = (it, days) => { made += p4Add('complaints', keep, it, days); };
+    (db.complaints || []).filter(x => x.status === 'Open' && x.due <= todayIso).forEach(x => add({ key: 'cmp:' + x.no, kind: 'complaint', title: `${x.no} ${x.due < todayIso ? 'is past its reply date' : 'is due today'} — ${cmpParty(x)?.name || ''}: ${x.type}`, detail: [x.details.slice(0, 140), `Received ${fmtD(x.date)} · reply by ${fmtD(x.due)}`], payload: { no: x.no } }));
+    const recent = (db.complaints || []).filter(x => x.date >= addDays(todayIso, -30));
+    const byProd = {}; recent.filter(x => x.productId).forEach(x => (byProd[x.productId] = byProd[x.productId] || []).push(x));
+    Object.entries(byProd).filter(([, xs]) => xs.length >= c.patternMin).forEach(([pid, xs]) => add({ key: 'cmp:pat:' + pid, kind: 'info', title: `${xs.length} complaints about ${prod(pid)?.name || pid} in 30 days`, detail: [Object.entries(xs.reduce((a, x) => (a[x.type] = (a[x.type] || 0) + 1, a), {})).map(([t, n]) => `${t} ${n}`).join(', '), 'Check the batch and the supplier.'], payload: { go: 'complaints' } }, 30));
+    const byType = recent.reduce((a, x) => (a[x.type] = (a[x.type] || 0) + 1, a), {});
+    Object.entries(byType).filter(([, n]) => n >= c.patternMin * 2).forEach(([t, n]) => add({ key: 'cmp:type:' + t, kind: 'info', title: `${n} “${t}” complaints in 30 days`, detail: ['Look at how goods are picked, packed and delivered.'], payload: { go: 'complaints' } }, 30));
+    closeStale('complaints', keep);
+    return { made, summary: `${(db.complaints || []).filter(x => x.status === 'Open').length} open complaint(s)` };
+  }
+
+  // ----- Lead & Onboarding Pipeline -----
+  const LEAD_STAGES = ['New', 'Contacted', 'Interested', 'Documents', 'Onboarded', 'Lost'];
+  const LEAD_SOURCES = ['Walk-in', 'Phone', 'Enquiry', 'Hospital nearby', 'Referral', 'Salesman', 'Other'];
+  const DEFAULT_LEAD = 'Namaste {party} ji,\n{firm} ({place}) se. Hum medicines ke distributor hain — achhe rate, regular delivery aur 24×7 online order portal.\nKya hum aapke store ke liye rate list bhej dein?';
+  const leadById = id => (db.leads || []).find(x => x.id === id);
+  function leadModal(x, preset = {}) {
+    const isNew = !x; x = x || { name: '', owner: '', phone: '', district: '', tehsil: '', locality: '', source: 'Walk-in', stage: 'New', followUp: addDays(todayIso, 1), note: '', ...preset };
+    openModal({
+      title: isNew ? 'New lead' : `Edit lead — ${x.name}`, size: 'lg', submitLabel: isNew ? 'Add lead' : 'Save',
+      body: `<div class="form-grid">
+          ${field('Shop / chemist name', 'name', { value: x.name, required: true })}
+          ${field('Owner', 'owner', { value: x.owner })}
+          ${field('Mobile', 'phone', { type: 'tel', value: x.phone, attrs: 'inputmode="numeric" maxlength="10"' })}
+          ${field('District', 'district', { value: x.district, attrs: 'list="dl-districts"' })}
+          ${field('Tehsil', 'tehsil', { value: x.tehsil })}
+          ${field('Village / town', 'locality', { value: x.locality })}
+          ${field('Source', 'source', { value: x.source, options: LEAD_SOURCES })}
+          ${field('Stage', 'stage', { value: x.stage, options: LEAD_STAGES })}
+          ${field('Next follow-up', 'followUp', { type: 'date', value: x.followUp || '' })}
+          ${field('Note', 'note', { value: x.note, full: true })}
+        </div><datalist id="dl-districts">${HP_DISTRICTS.map(dd => `<option value="${esc(dd)}">`).join('')}</datalist>`,
+      onSubmit: d => {
+        if (d.phone && !/^[6-9]\d{9}$/.test(d.phone.trim())) { toast('Mobile must be a 10-digit number.'); return false; }
+        const rec = { name: d.name.trim(), owner: (d.owner || '').trim(), phone: (d.phone || '').trim(), district: (d.district || '').trim(), tehsil: (d.tehsil || '').trim(), locality: (d.locality || '').trim(), source: d.source, stage: d.stage, followUp: d.followUp || '', note: (d.note || '').trim() };
+        if (isNew) { db.leads.push({ id: uid(), created: todayIso, ...rec }); if (preset.approvalId) doneApproval(preset.approvalId, 'Lead added'); } else Object.assign(x, rec);
+        return `${rec.name} ${isNew ? 'added' : 'saved'}.`;
+      },
+    });
+  }
+  ACTIONS['lead-new'] = () => leadModal(null);
+  ACTIONS['lead-edit'] = id => { const x = leadById(id); if (x) leadModal(x); };
+  ACTIONS['lead-del'] = id => { const x = leadById(id); if (!x) return; confirmModal(`Delete ${esc(x.name)}?`, 'This cannot be undone.', 'Delete', () => { db.leads = db.leads.filter(y => y !== x); return 'Lead deleted.'; }); };
+  ACTIONS['lead-onboard'] = id => {
+    const x = leadById(id); if (!x) return;
+    if (x.chemistId && chem(x.chemistId)) { ACTIONS['edit-chemist'](x.chemistId); return; }
+    const c = { id: nextId('C', db.chemists), name: x.name, owner: x.owner, phone: x.phone, email: '', district: x.district, tehsil: x.tehsil, subTehsil: '', locality: x.locality, address: '', pincode: '', hospital: '', city: x.locality || x.tehsil, dl1: '', dl2: '', dlValid: '', gstin: '', creditLimit: 50000, terms: 30, cd: db.settings.defaultCd || 0, td: 0, joined: todayIso, status: 'Pending verification' };
+    db.chemists.push(c); Object.assign(x, { stage: 'Onboarded', chemistId: c.id, followUp: '' });
+    logAgent('leads', `${x.name} onboarded from a lead (pending verification)`); save();
+    ACTIONS['edit-chemist'](c.id);
+    toast(`${c.name} added as a chemist — fill the drug licence, GSTIN and address, then make them Active.`);
+  };
+  ACTIONS['lead-msg'] = id => {
+    const x = leadById(id); if (!x) return; const f = db.settings.firm, c = agentCfg('leads');
+    openSendDialog({ agent: 'leads', title: `Message ${x.name}`, name: x.name, phone: x.phone, text: fillTpl(c.template, { party: x.owner || x.name, firm: f.name, place: f.locality || f.tehsil || f.district || '' }), onSent: () => { if (x.stage === 'New') x.stage = 'Contacted'; x.followUp = addDays(todayIso, c.gapDays); x.lastContact = todayIso; } });
+  };
+  VIEWS.leads = () => {
+    const ls = db.leads || [];
+    return `
+      <div class="grid g-4">
+        ${kpi('Open leads', qty(ls.filter(x => !['Onboarded', 'Lost'].includes(x.stage)).length), `${ls.filter(x => x.followUp && x.followUp <= todayIso && !['Onboarded', 'Lost'].includes(x.stage)).length} follow-up(s) due`)}
+        ${kpi('Interested / documents', qty(ls.filter(x => ['Interested', 'Documents'].includes(x.stage)).length), 'Close to onboarding')}
+        ${kpi('Onboarded from leads', qty(ls.filter(x => x.stage === 'Onboarded').length), `${ls.filter(x => x.stage === 'Lost').length} lost`)}
+        ${kpi('Chemists pending verification', qty(db.chemists.filter(c => c.status === 'Pending verification').length), 'Check licences and activate')}
+      </div>
+      ${useList({
+        key: 'leads', title: 'Leads',
+        actions: actBtn('lead-new', '', icon('plus') + 'New lead', 'primary'),
+        tabs: [{ id: 'open', label: 'Open', filter: x => !['Onboarded', 'Lost'].includes(x.stage) }, ...LEAD_STAGES.map(s => ({ id: s, label: s, filter: x => x.stage === s })), { id: 'all', label: 'All' }],
+        filters: [{ k: 'district', label: 'District', options: [...new Set(ls.map(x => x.district).filter(Boolean))].sort().map(v => [v, v]), test: (x, v) => x.district === v }, { k: 'source', label: 'Source', options: LEAD_SOURCES.map(v => [v, v]), test: (x, v) => x.source === v }],
+        rows: () => [...ls].sort((a, b) => (a.followUp || '9999').localeCompare(b.followUp || '9999')),
+        text: x => [x.name, x.owner, x.phone, x.district, x.tehsil, x.locality, x.note].join(' '),
+        empty: 'No leads yet. Add new chemists you want to supply — from walk-ins, calls, enquiries or hospitals without a chemist of yours nearby.',
+        columns: [
+          { h: 'Lead', c: x => `<span class="strong">${esc(x.name)}</span><div class="small muted">${esc([x.owner, x.phone].filter(Boolean).join(' · '))}</div>` },
+          { h: 'Area', c: x => `${esc(x.locality || '—')}<div class="small muted">${esc([x.tehsil, x.district].filter(Boolean).join(', '))}</div>` },
+          { h: 'Source', c: x => `<span class="small">${esc(x.source)}</span>` },
+          { h: 'Stage', c: x => pill(x.stage) },
+          { h: 'Follow-up', c: x => x.followUp ? `<span class="${x.followUp <= todayIso && !['Onboarded', 'Lost'].includes(x.stage) ? 'bad-text strong' : ''}">${fmtDate(x.followUp)}</span>` : '—' },
+          { h: '', c: x => rowActs(x.phone && !['Onboarded', 'Lost'].includes(x.stage) ? actBtn('lead-msg', x.id, 'Message', 'ghost') : '', x.stage !== 'Lost' ? actBtn('lead-onboard', x.id, x.chemistId ? 'Chemist' : 'Onboard', x.chemistId ? 'ghost' : 'primary') : '', actBtn('lead-edit', x.id, 'Edit', 'ghost'), actBtn('lead-del', x.id, 'Delete', 'ghost danger')) },
+        ],
+      })}`;
+  };
+  function runLeadsAgent() {
+    const c = agentCfg('leads'); const keep = new Set(); let made = 0;
+    const add = (it, days) => { made += p4Add('leads', keep, it, days); };
+    (db.leads || []).filter(x => x.followUp && x.followUp <= todayIso && !['Onboarded', 'Lost'].includes(x.stage)).forEach(x => add({ key: `lead:${x.id}:${x.followUp}`, kind: 'leadfu', title: `Follow up lead ${x.name} (${x.stage})`, detail: [[x.owner, x.phone, x.locality || x.tehsil].filter(Boolean).join(' · '), x.note || `From ${x.source}`].filter(Boolean), payload: { id: x.id } }));
+    db.chemists.filter(ch => ch.status === 'Pending verification' && ch.joined && ch.joined <= addDays(todayIso, -c.verifyDays)).forEach(ch => { const miss = [!ch.dl1 && 'drug licence', !ch.dlValid && 'licence validity', !ch.gstin && 'GSTIN', !ch.phone && 'mobile'].filter(Boolean); add({ key: 'lead:verify:' + ch.id, kind: 'info', title: `${ch.name} is still pending verification (since ${fmtD(ch.joined)})`, detail: [miss.length ? `Missing: ${miss.join(', ')}` : 'Details are filled — check the licence copy and make them Active.'], payload: { act: ['edit-chemist', ch.id] } }, 7); });
+    const known = new Set([...(db.leads || []).map(x => phone10(x.phone)), ...db.chemists.map(x => phone10(x.phone))].filter(Boolean));
+    db.inquiries.filter(q => q.party.type !== 'chemist' && q.party.type !== 'customer' && phone10(q.party.phone) && !known.has(phone10(q.party.phone)) && /med|chem|pharm|store|drug|clinic/i.test(q.party.name || '')).forEach(q => add({ key: 'leadadd:' + phone10(q.party.phone), kind: 'leadadd', title: `${q.party.name} asked for medicines — add as a lead?`, detail: [`Enquiry ${q.no} · ${fmtD(q.date)} · ${q.party.phone}`], payload: { name: q.party.name, phone: phone10(q.party.phone) } }, 365));
+    closeStale('leads', keep);
+    return { made, summary: `${(db.leads || []).filter(x => !['Onboarded', 'Lost'].includes(x.stage)).length} open lead(s) · ${db.chemists.filter(ch => ch.status === 'Pending verification').length} pending verification` };
+  }
+
+  // ----- Prescription Insights -----
+  const rxDoctor = rx => {
+    const s = String(rx || '').trim(); if (!s) return null;
+    const name = s.split(/[,(|/;]|\s+-\s+|\breg(?:n|d|istration)?\b|\bmci\b|\bhpmc\b/i)[0].replace(/^dr\.?\s*/i, '').trim();
+    if (!/[A-Za-z]{2}/.test(name)) return null;
+    const d = (db.doctors || []).find(x => norm(x.name).length > 2 && (norm(name).includes(norm(x.name)) || norm(x.name).includes(norm(name))));
+    return { key: d ? 'd:' + d.id : 'n:' + norm(name), name: d ? d.name : name, doc: d || null };
+  };
+  function rxStats(days) {
+    const since = addDays(todayIso, -days), docs = {}, items = {};
+    db.sales.filter(s => s.date >= since && s.party.type !== 'chemist' && s.rx).forEach(s => {
+      const d = rxDoctor(s.rx); if (!d) return;
+      const g = docs[d.key] || (docs[d.key] = { ...d, bills: 0, last: '', prods: {} }); g.bills++; if (s.date > g.last) g.last = s.date;
+      s.lines.forEach(l => { const q = l.qty + (l.free || 0); g.prods[l.productId] = (g.prods[l.productId] || 0) + q; items[l.productId] = (items[l.productId] || 0) + q; });
+    });
+    return { docs: Object.values(docs).sort((a, b) => b.bills - a.bills), items };
+  }
+  ACTIONS['rx-report'] = () => {
+    const c = agentCfg('rxinsight'), { docs, items } = rxStats(c.days);
+    const low = Object.entries(items).map(([pid, q]) => ({ p: prod(pid), perMonth: Math.ceil(q / (c.days / 30)) })).filter(x => x.p && sellableQty(x.p.id) < x.perMonth).sort((a, b) => b.perMonth - a.perMonth);
+    openModal({
+      title: `Prescriptions — last ${c.days} days`, size: 'xl',
+      body: `<div class="small muted">From the “Prescription (doctor, reg. no.)” on retail bills. Doctors are matched to the Doctors Directory by name.</div>
+        <div class="card-title" style="font-size:15px">Doctors whose prescriptions you fill</div>
+        ${miniTable([
+          { h: 'Doctor', c: g => `<span class="strong">Dr. ${esc(g.name)}</span><div class="small muted">${g.doc ? esc([g.doc.specialization, hospitalName(g.doc)].filter(Boolean).join(' · ')) : 'Not in the Doctors Directory'}</div>` },
+          { h: 'Bills', r: 1, c: g => qty(g.bills) },
+          { h: 'Most prescribed', c: g => `<span class="small">${esc(Object.entries(g.prods).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([pid, q]) => `${prod(pid)?.name || pid} (${q})`).join(', '))}</span>` },
+          { h: 'Last', c: g => fmtD(g.last) },
+        ], docs)}
+        <div class="card-title" style="font-size:15px">Prescribed items running low</div>
+        ${miniTable([{ h: 'Item', c: x => `<span class="strong">${esc(x.p.name)}</span>` }, { h: 'Prescribed / month', r: 1, c: x => qty(x.perMonth) }, { h: 'In stock', r: 1, c: x => `<span class="bad-text">${qty(sellableQty(x.p.id))}</span>${subsNote(x.p.id, x.perMonth)}` }, { h: '', c: x => actBtn('reorder-po', x.p.id, 'Create PO', 'ghost') }], low)}`,
+    });
+  };
+  function runRxAgent(auto) {
+    const c = agentCfg('rxinsight');
+    if (auto && TODAY.getDay() !== +c.weekday) return { made: 0, summary: `Runs on ${DAYS_EN[+c.weekday] || 'the set day'}s` };
+    const keep = new Set(); let made = 0; const add = (it, days) => { made += p4Add('rxinsight', keep, it, days); };
+    const { docs, items } = rxStats(c.days);
+    const low = Object.entries(items).map(([pid, q]) => ({ p: prod(pid), perMonth: Math.ceil(q / (c.days / 30)) })).filter(x => x.p && sellableQty(x.p.id) < x.perMonth);
+    if (low.length) add({ key: 'rx:low:' + weekKey(), kind: 'info', title: `${low.length} prescribed item(s) are running low`, detail: low.slice(0, 5).map(x => `${x.p.name}: about ${qty(x.perMonth)} prescribed a month, ${qty(sellableQty(x.p.id))} in stock`), payload: { act: ['rx-report', ''] } });
+    const unknown = docs.filter(g => !g.doc && g.bills >= 2);
+    if (unknown.length) add({ key: 'rx:unknown', kind: 'info', title: `${unknown.length} prescribing doctor(s) are not in your Doctors Directory`, detail: [unknown.slice(0, 6).map(g => `Dr. ${g.name} (${g.bills} bills)`).join(', '), 'Add them so the Outreach agent can plan visits.'], payload: { go: 'doctors' } }, 30);
+    const notSeen = docs.filter(g => g.doc && g.bills >= 3 && !(db.visits || []).some(v => v.doctorId === g.doc.id && v.date >= addDays(todayIso, -60)));
+    if (notSeen.length) add({ key: 'rx:visit:' + weekKey(), kind: 'info', title: `${notSeen.length} doctor(s) send you patients but were not visited in 60 days`, detail: notSeen.slice(0, 5).map(g => `Dr. ${g.name} · ${g.bills} bills · ${hospitalName(g.doc) || g.doc.district || ''}`), payload: { act: ['rx-report', ''] } });
+    closeStale('rxinsight', keep);
+    return { made, summary: `${docs.length} prescribing doctor(s) · ${low.length} item(s) low` };
+  }
+
+  // ----- Tender & Rate Contract -----
+  const TENDER_STATUS = ['Preparing', 'Submitted', 'Won', 'Lost', 'Cancelled'];
+  const tenderById = id => (db.tenders || []).find(x => x.id === id);
+  const rcActive = t => t.status === 'Won' && t.rcFrom && t.rcTo && t.rcFrom <= todayIso && todayIso <= t.rcTo;
+  // Rate under an active rate contract for this party and item, if any
+  function rcRate(partyType, partyId, pid) {
+    const k = `${partyType === 'individual' ? 'customer' : partyType}|${partyId}`;
+    for (const t of db.tenders || []) if (rcActive(t) && t.party === k) { const it = (t.items || []).find(i => i.productId === pid); if (it) return it.rate; }
+    return 0;
+  }
+  const tenderItemsText = t => (t.items || []).map(i => `${prod(i.productId)?.name || i.productId}, ${i.rate}`).join('\n');
+  function tenderModal(t) {
+    const isNew = !t; t = t || { title: '', buyer: '', ref: '', lastDate: addDays(todayIso, 14), emd: 0, emdPaidOn: '', emdBackOn: '', status: 'Preparing', party: '', rcFrom: '', rcTo: '', items: [], note: '' };
+    openModal({
+      title: isNew ? 'New tender / rate contract' : `Edit ${t.title}`, size: 'lg', submitLabel: isNew ? 'Add' : 'Save',
+      body: `<div class="form-grid">
+          ${field('Tender / contract name', 'title', { value: t.title, required: true, full: true, attrs: 'placeholder="e.g. CHC Ghumarwin — medicines 2026-27"' })}
+          ${field('Buyer (hospital / office)', 'buyer', { value: t.buyer, attrs: 'list="dl-hosps"' })}
+          ${field('Tender no. / reference', 'ref', { value: t.ref })}
+          ${field('Last date to submit', 'lastDate', { type: 'date', value: t.lastDate })}
+          ${field('Status', 'status', { value: t.status, options: TENDER_STATUS })}
+          ${field('EMD (₹)', 'emd', { type: 'number', value: t.emd || '', attrs: numAttrs() })}
+          ${field('EMD paid on', 'emdPaidOn', { type: 'date', value: t.emdPaidOn })}
+          ${field('EMD refunded on', 'emdBackOn', { type: 'date', value: t.emdBackOn })}
+          <div class="field"><label for="f-tParty">Billed as (for contract rates)</label><select id="f-tParty" name="party">${partyKeyOpts(t.party)}</select></div>
+          ${field('Rate contract from', 'rcFrom', { type: 'date', value: t.rcFrom })}
+          ${field('Rate contract to', 'rcTo', { type: 'date', value: t.rcTo })}
+          <div class="field full"><label for="f-tItems">Items and contract rate — one per line: product ID or name, rate before GST</label><textarea id="f-tItems" name="items" rows="5" placeholder="P012, 41.20&#10;DOLO 650 15TAB, 18.50">${esc(tenderItemsText(t))}</textarea></div>
+          ${field('Note', 'note', { value: t.note, full: true })}
+        </div><datalist id="dl-hosps">${(db.hospitals || []).slice(0, 600).map(h => `<option value="${esc(h.name)}">`).join('')}</datalist>
+        <div class="small muted">When the status is Won and today is inside the rate contract dates, the contract rate is filled in automatically on sale bills to the party chosen above. Government buyers are usually billed as a customer (institution) — add them under Customers first.</div>`,
+      onSubmit: d => {
+        const items = [], bad = [];
+        String(d.items || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach(l => { const m = /^(.*?)[,\t|]\s*([\d.]+)\s*$/.exec(l); const p = m && (prod(m[1].trim().toUpperCase()) || prod(m[1].trim()) || findProductByName(m[1].trim())); if (p && num(m[2]) > 0) items.push({ productId: p.id, rate: round2(num(m[2])) }); else bad.push(l); });
+        if (bad.length) { toast(`Not matched: ${bad.slice(0, 2).join('; ')} — use the product ID or exact name.`); return false; }
+        if (d.rcFrom && d.rcTo && d.rcTo < d.rcFrom) { toast('Rate contract “to” must be after “from”.'); return false; }
+        const rec = { title: d.title.trim(), buyer: (d.buyer || '').trim(), ref: (d.ref || '').trim(), lastDate: d.lastDate || '', status: d.status, emd: round2(num(d.emd)), emdPaidOn: d.emdPaidOn || '', emdBackOn: d.emdBackOn || '', party: d.party || '', rcFrom: d.rcFrom || '', rcTo: d.rcTo || '', items, note: (d.note || '').trim() };
+        if (isNew) db.tenders.push({ id: uid(), created: todayIso, ...rec }); else Object.assign(t, rec);
+        return `${rec.title} ${isNew ? 'added' : 'saved'}.`;
+      },
+    });
+  }
+  ACTIONS['tender-new'] = () => tenderModal(null);
+  ACTIONS['tender-edit'] = id => { const t = tenderById(id); if (t) tenderModal(t); };
+  ACTIONS['tender-del'] = id => { const t = tenderById(id); if (!t) return; confirmModal(`Delete ${esc(t.title)}?`, 'This cannot be undone.', 'Delete', () => { db.tenders = db.tenders.filter(x => x !== t); return 'Deleted.'; }); };
+  VIEWS.tenders = () => {
+    const ts = db.tenders || [];
+    const emdOut = ts.filter(t => t.emd > 0 && t.emdPaidOn && !t.emdBackOn);
+    return `
+      <div class="grid g-4">
+        ${kpi('Tenders open', qty(ts.filter(t => ['Preparing', 'Submitted'].includes(t.status)).length), `${ts.filter(t => t.status === 'Preparing' && t.lastDate && daysFrom(t.lastDate) >= 0 && daysFrom(t.lastDate) <= 7).length} closing within 7 days`)}
+        ${kpi('Active rate contracts', qty(ts.filter(rcActive).length), `${ts.filter(rcActive).reduce((a, t) => a + (t.items || []).length, 0)} items at contract rates`)}
+        ${kpi('EMD with buyers', compact(emdOut.reduce((a, t) => a + t.emd, 0)), `${emdOut.length} tender(s)`)}
+        ${kpi('Won / lost', `${ts.filter(t => t.status === 'Won').length} / ${ts.filter(t => t.status === 'Lost').length}`, 'All time')}
+      </div>
+      ${useList({
+        key: 'tenders', title: 'Tenders & rate contracts',
+        actions: actBtn('tender-new', '', icon('plus') + 'New tender', 'primary'),
+        tabs: [{ id: 'all', label: 'All' }, ...TENDER_STATUS.map(s => ({ id: s, label: s, filter: t => t.status === s })), { id: 'rc', label: 'Active contracts', filter: rcActive }],
+        rows: () => [...ts].sort((a, b) => (b.lastDate || '').localeCompare(a.lastDate || '')),
+        text: t => [t.title, t.buyer, t.ref, t.note].join(' '),
+        empty: 'No tenders yet. Add government hospital / CHC tenders and rate contracts to track dates, EMD and contract rates.',
+        columns: [
+          { h: 'Tender', c: t => `<span class="strong">${esc(t.title)}</span><div class="small muted">${esc([t.buyer, t.ref].filter(Boolean).join(' · '))}</div>` },
+          { h: 'Last date', c: t => t.lastDate ? `<span class="${['Preparing', 'Submitted'].includes(t.status) && daysFrom(t.lastDate) >= 0 && daysFrom(t.lastDate) <= 7 ? 'bad-text strong' : ''}">${fmtDate(t.lastDate)}</span>` : '—' },
+          { h: 'EMD', r: 1, c: t => t.emd ? `${money(t.emd)}<div class="small muted">${t.emdBackOn ? 'refunded' : t.emdPaidOn ? 'paid' : 'not paid'}</div>` : '—' },
+          { h: 'Contract', c: t => t.rcFrom ? `${fmtDate(t.rcFrom)} – ${fmtDate(t.rcTo)}<div class="small muted">${(t.items || []).length} item(s) · ${esc(partyFromKey(t.party)?.p.name || 'no party')}</div>` : '—' },
+          { h: 'Status', c: t => pill(rcActive(t) ? 'Contract active' : t.status) },
+          { h: '', c: t => rowActs(actBtn('tender-edit', t.id, 'Edit', 'ghost'), actBtn('tender-del', t.id, 'Delete', 'ghost danger')) },
+        ],
+      })}`;
+  };
+  function runTendersAgent() {
+    const c = agentCfg('tenders'); const keep = new Set(); let made = 0;
+    const add = (it, days) => { made += p4Add('tenders', keep, it, days); };
+    (db.tenders || []).forEach(t => {
+      if (['Preparing', 'Submitted'].includes(t.status) && t.lastDate) { const d = daysFrom(t.lastDate); if (t.status === 'Preparing' && d >= 0 && d <= c.warnDays) add({ key: `tender:due:${t.id}`, kind: 'tender', title: `Tender closes ${d === 0 ? 'today' : `in ${d} day(s)`} — ${t.title}`, detail: [[t.buyer, t.ref].filter(Boolean).join(' · '), t.emd && !t.emdPaidOn ? `EMD ${money(t.emd)} not paid yet` : ''].filter(Boolean), payload: { id: t.id } }); if (t.status === 'Submitted' && d < -c.resultDays) add({ key: `tender:result:${t.id}`, kind: 'tender', title: `Result of “${t.title}” not entered`, detail: [`Closed on ${fmtD(t.lastDate)} — mark it Won or Lost`], payload: { id: t.id } }, 14); }
+      if (t.emd > 0 && t.emdPaidOn && !t.emdBackOn && ['Lost', 'Cancelled'].includes(t.status) && t.lastDate && daysFrom(t.lastDate) < -c.emdDays) add({ key: `tender:emd:${t.id}`, kind: 'tender', title: `EMD ${money(t.emd)} not refunded — ${t.title}`, detail: [`${t.status} · closed ${fmtD(t.lastDate)}`, 'Write to the buyer for the EMD refund.'], payload: { id: t.id } }, 30);
+      if (rcActive(t) && daysFrom(t.rcTo) <= c.rcWarnDays) add({ key: `tender:rcend:${t.id}`, kind: 'tender', title: `Rate contract ends ${fmtD(t.rcTo)} — ${t.title}`, detail: ['Watch for the new tender, or ask for an extension.'], payload: { id: t.id } }, 60);
+      if (rcActive(t)) { const short = (t.items || []).filter(i => prod(i.productId) && sellableQty(i.productId) <= 0); if (short.length) add({ key: `tender:stock:${t.id}`, kind: 'tender', title: `${short.length} contract item(s) out of stock — ${t.title}`, detail: short.slice(0, 5).map(i => prod(i.productId).name), payload: { id: t.id } }, 7); }
+    });
+    closeStale('tenders', keep);
+    return { made, summary: `${(db.tenders || []).filter(t => ['Preparing', 'Submitted'].includes(t.status)).length} open tender(s) · ${(db.tenders || []).filter(rcActive).length} active contract(s)` };
+  }
+
+  // ----- Register the Phase 7 agents -----
+  Object.assign(AGENT_DEFS, {
+    backup: { name: 'Auto Backup', icon: 'folder', auto: true, desc: 'With the server: a copy of all data every day, kept for the set number of days, to download or restore in one click. In the browser: reminds you to download a backup.', defaults: { enabled: true, auto: true, time: '08:05', keepDays: 30, remindDays: 7 } },
+    expenses: { name: 'Expenses & Net Profit', icon: 'rupee', auto: true, desc: 'Expenses by head (rent, salaries, fuel, electricity…) against the gross profit of each month — your net profit. Reminds you to add monthly expenses and flags heads that went up.', defaults: { enabled: true, auto: true, time: '10:35', reportDay: 2, risePct: 30, minAmount: 1000 } },
+    complaints: { name: 'Complaint Desk', icon: 'alert', auto: true, desc: 'Complaints from chemists and customers (wrong item, damaged, short, late, rate…) with a reply-by date; alerts when one is due, and when the same item or problem keeps coming. Resolve straight into a sales return.', defaults: { enabled: true, auto: true, time: '09:40', slaDays: 2, patternMin: 3 } },
+    leads: { name: 'Lead & Onboarding', icon: 'store', auto: true, desc: 'New chemists to win: follow-ups with a ready message, onboarding a lead as a chemist in one click, chemists stuck in “pending verification”, and new shops that sent enquiries.', defaults: { enabled: true, auto: true, time: '10:55', gapDays: 4, verifyDays: 3, template: DEFAULT_LEAD } },
+    rxinsight: { name: 'Prescription Insights', icon: 'doctor', auto: true, desc: 'From the prescriptions on retail bills: which doctors send you patients and what they prescribe, prescribed items running low, and doctors to add to the directory or visit.', defaults: { enabled: true, auto: true, time: '11:50', weekday: 4, days: 90 } },
+    tenders: { name: 'Tender & Rate Contract', icon: 'file', auto: true, desc: 'Government hospital tenders and rate contracts: closing dates, EMD paid and refunds, results, contracts ending, contract items out of stock — and contract rates filled in on sale bills.', defaults: { enabled: true, auto: true, time: '09:30', warnDays: 7, resultDays: 30, emdDays: 45, rcWarnDays: 30 } },
+    triage: { name: 'Approvals Triage', icon: 'filter', auto: true, desc: 'Sorts the Approvals inbox by urgency (money or licence at risk, amount, age), gives today’s top items, lets you snooze items, and tells you which agents’ suggestions you mostly dismiss.', defaults: { enabled: true, auto: true, time: '10:45', top: 5, snoozeDays: 7, statDays: 60, minItems: 10, dismissPct: 80 } },
+  });
+  { const b = AGENT_DEFS.briefing; delete AGENT_DEFS.briefing; AGENT_DEFS.briefing = b; }
+  Object.assign(AGENT_FIELDS, {
+    backup: [{ k: 'keepDays', label: 'Keep server backups for (days)', type: 'number' }, { k: 'remindDays', label: 'Browser only: remind to download a backup after (days)', type: 'number' }],
+    expenses: [{ k: 'reportDay', label: 'Monthly profit report from day (1–28)', type: 'number' }, { k: 'risePct', label: 'Flag an expense head that is up by at least (%)', type: 'number' }, { k: 'minAmount', label: '…and at least (₹)', type: 'number' }],
+    complaints: [{ k: 'slaDays', label: 'Reply within (days)', type: 'number' }, { k: 'patternMin', label: 'Flag an item with this many complaints in 30 days', type: 'number' }],
+    leads: [{ k: 'gapDays', label: 'Next follow-up after a message (days)', type: 'number' }, { k: 'verifyDays', label: 'Remind about chemists pending verification after (days)', type: 'number' }, { k: 'template', label: 'Intro message — {party} {firm} {place}', type: 'textarea' }],
+    rxinsight: [{ k: 'weekday', label: 'Day of the week (0 = Sunday … 6 = Saturday)', type: 'number' }, { k: 'days', label: 'Look at prescriptions of the last (days)', type: 'number' }],
+    tenders: [{ k: 'warnDays', label: 'Warn this many days before a tender closes', type: 'number' }, { k: 'resultDays', label: 'Ask for the result after (days)', type: 'number' }, { k: 'emdDays', label: 'EMD refund overdue after (days)', type: 'number' }, { k: 'rcWarnDays', label: 'Warn this many days before a rate contract ends', type: 'number' }],
+    triage: [{ k: 'top', label: 'Top items each day', type: 'number' }, { k: 'snoozeDays', label: 'Snooze for (days)', type: 'number' }, { k: 'statDays', label: 'Look at the last (days) for agents you mostly dismiss', type: 'number' }, { k: 'minItems', label: '…with at least this many items', type: 'number' }, { k: 'dismissPct', label: '…and at least (%) dismissed', type: 'number' }],
+  });
+  Object.assign(AGENT_RUN, { backup: runBackupAgent, expenses: runExpensesAgent, complaints: runComplaintsAgent, leads: runLeadsAgent, rxinsight: runRxAgent, tenders: runTendersAgent, triage: runTriageAgent });
+  Object.assign(APPR_LABEL, { triage: 'Open list', expadd: 'Add expense', complaint: 'Resolve', leadfu: 'Message', leadadd: 'Add lead', tender: 'Open tender' });
+  Object.assign(APPR_HANDLERS, {
+    triage: a => triageModal(a),
+    expadd: a => { const x = (db.expenses || []).find(e => e.id === a.payload.from); if (!x) { doneApproval(a.id, 'Expense removed'); refresh(); return; } expenseModal(null, { head: x.head, amount: x.amount, mode: x.mode, note: x.note, recurring: true, approvalId: a.id }); },
+    complaint: a => { const x = cmpByNo(a.payload.no); if (!x || x.status !== 'Open') { doneApproval(a.id, 'Already resolved'); refresh(); return; } resolveModal(x.no, a.id); },
+    leadfu: a => { const x = leadById(a.payload.id); if (!x) { doneApproval(a.id, 'Lead removed'); refresh(); return; } if (!x.phone) { doneApproval(a.id, 'Seen'); ACTIONS['lead-edit'](x.id); return; } const c = agentCfg('leads'), f = db.settings.firm; openSendDialog({ agent: 'leads', approvalId: a.id, title: `Follow up — ${x.name}`, name: x.name, phone: x.phone, text: fillTpl(c.template, { party: x.owner || x.name, firm: f.name, place: f.locality || f.tehsil || f.district || '' }), onSent: () => { if (x.stage === 'New') x.stage = 'Contacted'; x.followUp = addDays(todayIso, c.gapDays); x.lastContact = todayIso; } }); },
+    leadadd: a => leadModal(null, { name: a.payload.name, phone: a.payload.phone, source: 'Enquiry', approvalId: a.id }),
+    tender: a => { const t = tenderById(a.payload.id); if (!t) { doneApproval(a.id, 'Removed'); refresh(); return; } doneApproval(a.id, 'Opened'); save(); tenderModal(t); },
+  });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-p7]'); if (!b) return;
+    ({ 'bk-now': () => backupAction('now'), 'bk-dl': () => backupAction('dl', b.dataset.id), 'bk-restore': () => backupAction('restore', b.dataset.id) })[b.dataset.p7]?.();
+  });
+
   // Chemist orders
   const orderById = id => chemOrders.find(o => o.id === id);
   async function setOrder(id, body, msg) {
@@ -7486,7 +8020,7 @@ Only include confident matches. A brand name alone is not enough: the ingredient
       const tr = t.closest('tr'); const p = prod(t.value);
       if ($('#lineBody').dataset.mode === 'po') { if (p) $('[data-f=rate]', tr).value = p.pts; recalcPo(); return; }
       fillBatchOptions(tr);
-      if (p) { const d = partyDefaults(); const ind = $('#mform [name=ptype]:checked')?.value === 'individual'; $('[data-f=rate]', tr).value = ind ? round2(p.mrp / (1 + p.gst / 100)) : p.ptr; $('[data-f=cd]', tr).value = d.cd; $('[data-f=td]', tr).value = d.td; if (!num($('[data-f=qty]', tr).value)) $('[data-f=qty]', tr).value = 1; }
+      if (p) { const d = partyDefaults(); const ind = $('#mform [name=ptype]:checked')?.value === 'individual'; $('[data-f=rate]', tr).value = ind ? round2(p.mrp / (1 + p.gst / 100)) : p.ptr; { const rc = rcRate(ind ? 'customer' : 'chemist', ind ? $('#f-customerId')?.value : $('#f-chemistId')?.value, p.id); if (rc) $('[data-f=rate]', tr).value = rc; } $('[data-f=cd]', tr).value = d.cd; $('[data-f=td]', tr).value = d.td; if (!num($('[data-f=qty]', tr).value)) $('[data-f=qty]', tr).value = 1; }
       recalcSale(); return;
     }
     if (t.matches('#lineBody [data-f=batchId]')) { recalcSale(); return; }
@@ -7582,8 +8116,9 @@ Only include confident matches. A brand name alone is not enough: the ingredient
       }
       $('#storageNote').textContent = `Signed in as ${me.username}. Data is saved on the server.`;
       $('#accountBtns').hidden = false;
-      await Promise.all([loadOrders(), loadLogins(), loadSecretMask(), loadInbox()]);
+      await Promise.all([loadOrders(), loadLogins(), loadSecretMask(), loadInbox(), loadBackups()]);
       setInterval(() => { loadOrders(); loadInbox(); }, 30000);
+      setInterval(loadBackups, 30 * 60 * 1000);
     } else {
       db = migrate(load() || seed());
       save();

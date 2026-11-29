@@ -40,6 +40,31 @@ const saveOrders = () => writeJson('orders.json', orders);
 // Integration keys and passwords live only here (data/secrets.json), never in the dashboard data or the browser
 let secrets = readJson('secrets.json', {});
 const saveSecrets = () => writeJson('secrets.json', secrets);
+// ---------- Daily backups: a copy of the data before the first change of each day, kept for the set days ----------
+const BK = path.join(DATA, 'backups');
+fs.mkdirSync(BK, { recursive: true });
+const BK_RE = /^db-\d{4}-\d{2}-\d{2}(-[a-z0-9-]+)?\.json$/;
+function listBackups() {
+  return fs.readdirSync(BK).filter(f => BK_RE.test(f)).map(f => { const st = fs.statSync(path.join(BK, f)); return { name: f, date: f.slice(3, 13), size: st.size, at: st.mtime.toISOString() }; }).sort((a, b) => b.at.localeCompare(a.at));
+}
+function pruneBackups() {
+  const keep = Math.max(3, Math.min(365, Number(store.data?.settings?.agents?.backup?.keepDays) || 30));
+  const cutoff = new Date(Date.now() - keep * 864e5).toISOString().slice(0, 10);
+  listBackups().filter(b => b.date < cutoff).forEach(b => { try { fs.unlinkSync(path.join(BK, b.name)); } catch { /* already gone */ } });
+}
+function snapshot(tag) {
+  if (!store.data) return null;
+  const name = `db-${today()}${tag ? '-' + tag : ''}.json`;
+  fs.writeFileSync(path.join(BK, name), JSON.stringify(store));
+  pruneBackups();
+  return name;
+}
+function dailySnapshot() {
+  try { if (store.data && store.data.settings?.agents?.backup?.enabled !== false && !fs.existsSync(path.join(BK, `db-${today()}.json`))) snapshot(''); }
+  catch (e) { console.error('Backup failed:', e.message); }
+}
+setInterval(dailySnapshot, 60 * 60 * 1000);
+setTimeout(dailySnapshot, 5000);
 const maskSecret = v => ({ set: true, last4: String(v).slice(-4) });
 const intCfg = id => store.data?.settings?.integrations?.[id] || {};
 const SECRET_ID_RE = /^[a-z0-9:_-]{2,60}$/;
@@ -426,11 +451,30 @@ async function api(req, res, url) {
     const b = await readBody(req, 50 * 1024 * 1024);
     if (!b || typeof b.data !== 'object' || !Array.isArray(b.data?.products)) return fail400(res, 'Bad data.');
     if (b.rev !== store.rev) return send(res, 409, { error: 'The data was changed in another window. Reload to continue.', rev: store.rev });
+    dailySnapshot(); // keeps the state from before today's first change
     store = { rev: store.rev + 1, data: b.data, saved: new Date().toISOString() };
     writeJson('db.json', store);
     return send(res, 200, { rev: store.rev });
   }
   if (route === 'GET /api/orders') return send(res, 200, orders);
+  if (route === 'GET /api/backups') return send(res, 200, listBackups());
+  if (route === 'POST /api/backups/now') { const name = snapshot(new Date().toTimeString().slice(0, 8).replace(/:/g, '')); return name ? send(res, 200, { name }) : fail400(res, 'There is no data to back up yet.'); }
+  const bkGet = /^GET \/api\/backups\/([^/]+)$/.exec(route);
+  if (bkGet) {
+    const name = decodeURIComponent(bkGet[1]);
+    if (!BK_RE.test(name) || !fs.existsSync(path.join(BK, name))) return send(res, 404, { error: 'Backup not found.' });
+    return send(res, 200, JSON.parse(fs.readFileSync(path.join(BK, name), 'utf8')));
+  }
+  if (route === 'POST /api/backups/restore') {
+    const b = await readBody(req, 2000), name = String(b.name || '');
+    if (!BK_RE.test(name) || !fs.existsSync(path.join(BK, name))) return send(res, 404, { error: 'Backup not found.' });
+    const snap = JSON.parse(fs.readFileSync(path.join(BK, name), 'utf8'));
+    if (!snap || typeof snap.data !== 'object' || !Array.isArray(snap.data?.products)) return fail400(res, 'That backup file is not readable.');
+    snapshot('before-restore');
+    store = { rev: store.rev + 1, data: snap.data, saved: new Date().toISOString(), restoredFrom: name };
+    writeJson('db.json', store);
+    return send(res, 200, { rev: store.rev });
+  }
   if (route === 'GET /api/inbox') return send(res, 200, inbox.slice(0, 300));
   const ib = /^POST \/api\/inbox\/([^/]+)$/.exec(route);
   if (ib) {

@@ -8,12 +8,13 @@ Dashboard for a medical supplies distributor, with a portal where chemists see y
 - **Sales** — bills to chemists and individual customers (stock is deducted earliest-expiry first)
 - **Sales Returns** — pick the chemist or customer, tick the lines supplied to them (from all their bills) and enter how much is coming back; the return starts as a request. Approving puts the stock back into the same batch, credits the bill(s) and gives a printable credit note. Returns can be rejected, edited while requested, or deleted (an approved one is reversed)
 - **Enquiries** — who asked for what (chemist, customer or a new person), source, follow-up date and status (Open, Quoted, Converted, Lost); “Make bill” turns an enquiry into a sale bill. Due follow-ups show on the Overview
+- **Leads**, **Complaints**, **Tenders & RC** and **Expenses & P&L** — the pages of the Phase 7 agents above
 - **Sales Team** — salesmen and MRs with their areas, monthly targets, sales, collections, overdue in their area and commission
 - **Customers** — walk-in / retail customers with address, bills, purchases and balance; picked or created in the sale bill
 - **Party Ledger** — for any chemist, customer or supplier: bills, dated payments and returns with a running balance, opening balance for a date range, a balances summary for all parties, A4 print and CSV export
 - **GST / ITC Match** — your purchase bills against the GSTR-2B months you imported: Not in 2B, Mismatch, Not in books, Matched; hold or release a supplier's payment
 - **Profile** (click the avatar, top right) — business name, tagline, logo (shown in the sidebar and on bills), your name and designation
-- **Agents & Approvals** — thirty-three assistants. Nothing is sent or ordered without you: they put items in an Approvals inbox.
+- **Agents & Approvals** — forty assistants. Nothing is sent or ordered without you: they put items in an Approvals inbox.
   - *Order Desk* (AI): paste an order message; it matches items to your products and stock, then make a bill, save an enquiry or reply with availability
   - *Stock & Purchase*: draft purchase orders per supplier from sales, enquiries and chemist orders; near-expiry and slow-moving stock
   - *Collections*: overdue parties with a ready reminder (WhatsApp / SMS / email, UPI ID or Razorpay link); does not repeat within the set days
@@ -52,6 +53,14 @@ Dashboard for a medical supplies distributor, with a portal where chemists see y
   - *Seasonal Forecast*: one month ahead — last year's sales of that month, or the season (monsoon, winter, summer) for related medicines — against stock and open purchase orders; drafts purchase orders
   - *Sales Team & Targets*: a Sales Team page with salesmen / MRs, their areas or chemists, monthly target, collections and commission; each morning a plan for each of them (dues, usual orders due, chemists not ordering) to send on WhatsApp
   - *WhatsApp Order Inbox*: messages to your WhatsApp Business number arrive in an inbox (server webhook `/api/hooks/whatsapp`, checked with your verify token and app secret); “Read order” opens Order Desk with the message — read with AI, or without AI by matching product names and quantities. Needs the server reachable over HTTPS and the WhatsApp Business API
+
+  - *Approvals Triage*: sorts the waiting items by urgency (money or licence at risk, amount, age) with a “High” tag, a daily “top 5”, snooze for a week (Snoozed tab), and tells you which agents' suggestions you mostly dismiss
+  - *Auto Backup*: with the server, a copy of all data every day before the first change (in `data/backups`, kept 30 days by default) — download or restore any of them from Agents → Auto Backup → Backups (restoring first saves the current data). In the browser it reminds you to download a backup
+  - *Expenses & Net Profit*: expenses by head on the Expenses & P&L page against the gross profit — the month's net profit; reminds you to add monthly expenses (rent…) and flags heads that went up
+  - *Complaint Desk*: complaints with a reply-by date on the Complaints page; alerts when one is due, flags items or problems that keep coming, and can go straight into a sales return
+  - *Lead & Onboarding*: the Leads page for new chemists to win, follow-ups with a ready message, “Onboard” to add a lead as a chemist (pending verification), reminders for chemists stuck in verification, and new shops that sent enquiries
+  - *Prescription Insights*: from the prescriptions on retail bills — which doctors send you patients and what they prescribe, prescribed items running low, doctors to add or visit
+  - *Tender & Rate Contract*: the Tenders & RC page — closing dates, EMD paid and refunded, results, contracts ending, contract items out of stock; while a contract is active its rate is filled in on sale bills to that party
 
   Order Desk can now also read a message without AI (“Read without AI”), matching names like “Dolo 650 - 10 strip”.
 
@@ -112,7 +121,7 @@ Settings (environment variables):
 |---|---|---|
 | `PORT` | `8080` | Port to listen on |
 | `HOST` | `127.0.0.1` | Use `0.0.0.0` so phones and computers on your shop network can connect |
-| `DATA_DIR` | `./data` | Where data, logins and orders are kept — back this folder up |
+| `DATA_DIR` | `./data` | Where data, logins, orders and the daily backups (`backups/`) are kept — copy this folder somewhere safe now and then |
 
 For chemists outside your network, host the server online (any small VPS or Node host) behind HTTPS, or use a tunnel such as Cloudflare Tunnel. Do not expose it without HTTPS, because passwords would travel unencrypted.
 
