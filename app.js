@@ -880,7 +880,7 @@
       ${useList({
         key: 'hospitals', title: 'Hospital directory · Himachal Pradesh',
         actions: `<label class="btn sm">${icon('file')}Import CSV<input type="file" id="hospCsv" accept=".csv,text/csv" hidden></label>${actBtn('hosp-export', '', 'Export CSV', 'ghost')}${actBtn('new-hospital', '', icon('plus') + 'Add hospital', 'primary')}`,
-        tabs: [{ id: 'all', label: 'All' }, { id: 'big', label: 'Colleges & big hospitals', filter: h => hospRank(h.type) <= 5 }, { id: 'civil', label: 'Civil & CHC', filter: h => ['Civil Hospital', 'Sub-Divisional Hospital', 'CHC'].includes(h.type) }, { id: 'phc', label: 'PHC', filter: h => h.type === 'PHC' }, { id: 'near', label: 'With chemists', filter: h => nearChemists(h).length > 0 }],
+        tabs: [{ id: 'all', label: 'All' }, { id: 'big', label: 'Colleges & big hospitals', filter: h => hospRank(h.type) <= 5 }, { id: 'ch', label: 'Civil hospitals', filter: h => ['Civil Hospital', 'Sub-Divisional Hospital'].includes(h.type) }, { id: 'civil', label: 'Civil & CHC', filter: h => ['Civil Hospital', 'Sub-Divisional Hospital', 'CHC'].includes(h.type) }, { id: 'phc', label: 'PHC', filter: h => h.type === 'PHC' }, { id: 'near', label: 'With chemists', filter: h => nearChemists(h).length > 0 }],
         filters: [
           { k: 'district', label: 'District', options: [...new Set(hs.map(h => h.district).filter(Boolean))].sort().map(v => [v, v]), test: (h, v) => h.district === v },
           { k: 'tehsil', label: 'Tehsil / block', options: [...new Set(hs.map(h => h.tehsil).filter(Boolean))].sort().map(v => [v, v]), test: (h, v) => h.tehsil === v },
@@ -2258,7 +2258,7 @@ Copy text exactly as printed. Use an empty string for anything that is not print
     };
     [d.settings?.firm, ...(d.chemists || []), ...(d.suppliers || [])].forEach(splitAddr);
     // Hospital directory (added later): start from the bundled Himachal list and link saved hospital names to it
-    if (!Array.isArray(d.hospitals)) { d.hospitals = seedHospitals(); d.hospitalsRev = 2; }
+    if (!Array.isArray(d.hospitals)) { d.hospitals = seedHospitals(); d.hospitalsRev = seedHospitals().some(s => s.source === 'HP Health list 2025') ? 3 : 2; }
     // Corrected starting list (rev 2): fix names in saved copies, leaving rows the user has edited alone, and add new rows
     if ((d.hospitalsRev || 1) < 2) {
       const ids = new Set(d.hospitals.map(h => h.id)), names = new Set(d.hospitals.map(h => norm(h.name)));
@@ -2270,6 +2270,21 @@ Copy text exactly as printed. Use an empty string for anything that is not print
         } else if (!h && !ids.has(s.id) && !names.has(norm(s.name))) d.hospitals.push(s);
       });
       d.hospitalsRev = 2;
+    }
+    // Rev 3: civil hospitals from the HP Health 2025 list — CHCs that are now civil hospitals and wrong districts are
+    // corrected in saved copies only where the row is still as it was shipped; missing civil hospitals are added
+    // (Only once the new hospitals-data.js has loaded — a browser may still run an older cached copy of it.)
+    if (d.hospitalsRev < 3 && seedHospitals().some(s => s.source === 'HP Health list 2025')) {
+      const was = { H0104: 'CHC Gangath|Kangra', H0103: 'CHC Khundian|Kangra', H0106: 'CHC Indora|Kangra', H0232: 'CHC Nagwain|Mandi', H0231: 'CHC Mandap|Mandi', H0229: 'CHC Dehar|Mandi', H0228: 'CHC Baldwara|Mandi', H0412: 'CHC Shillai|Sirmaur', H0119: 'Civil Hospital Nadaun|Kangra', H0463: 'Civil Hospital Sarahan|Solan', H0513: 'Sub-Divisional Hospital Rajgarh|Solan', H0535: 'Civil Hospital Kotgarh|', H0236: 'Civil Hospital Jogindernagar|Mandi', H0235: 'Civil Hospital Gohar|Mandi', H0325: 'Civil Hospital Rohru|Shimla' };
+      const seed = seedHospitals(), ids = new Set(d.hospitals.map(h => h.id)), names = new Set(d.hospitals.map(h => norm(h.name)));
+      seed.forEach(s => {
+        const h = d.hospitals.find(x => x.id === s.id);
+        if (h && was[s.id] === `${h.name}|${h.district || ''}`) {
+          Object.assign(h, { name: s.name, type: s.type, district: s.district, tehsil: s.tehsil });
+          [d.settings?.firm, ...(d.chemists || []), ...(d.suppliers || []), ...(d.doctors || [])].forEach(x => { if (x && x.hospitalId === h.id) x.hospital = h.name; });
+        } else if (!h && s.source === 'HP Health list 2025' && !ids.has(s.id) && !names.has(norm(s.name))) d.hospitals.push(s);
+      });
+      d.hospitalsRev = 3;
     }
     if (!Array.isArray(d.doctors)) d.doctors = [];
     if (!Array.isArray(d.customers)) {
