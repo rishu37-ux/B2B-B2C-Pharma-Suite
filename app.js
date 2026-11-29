@@ -419,6 +419,7 @@
     New: 'info', Accepted: 'info', Arranging: 'warn', Billed: 'ok', Rejected: 'bad', Off: 'neutral', 'All in stock': 'ok', 'Not stocked': 'bad', 'Limited stock': 'warn', 'Not in stock': 'bad',
     Verified: 'ok', 'Needs check': 'warn', OK: 'ok', Check: 'warn', Error: 'bad', AI: 'info', OCR: 'info', CSV: 'info', Manual: 'neutral',
     Matched: 'ok', Mismatch: 'warn', 'Not in 2B': 'bad', 'Not in books': 'warn', 'e-Way bill': 'info', 'e-Invoice': 'info',
+    Pending: 'warn', Generated: 'ok', 'Not needed': 'neutral', 'Not tracked': 'neutral', Compulsory: 'warn', 'EWB pending': 'warn',
     High: 'bad', Monthly: 'info', Resolved: 'ok', Contacted: 'info', Interested: 'info', Documents: 'warn', Onboarded: 'ok', Preparing: 'info', Submitted: 'warn', Won: 'ok', 'Contract active': 'ok',
     Blocked: 'bad', Upcoming: 'info', Ended: 'neutral', Claimed: 'warn', 'Score A': 'ok', 'Score B': 'info', 'Score C': 'warn', 'Score D': 'bad',
   };
@@ -460,8 +461,8 @@
   // ---------- Navigation ----------
   const NAV = [
     { group: 'Dashboard', items: [['overview', 'Overview', 'grid']] },
-    { group: 'Sales', items: [['sales', 'Sales', 'trend'], ['returns', 'Sales Returns', 'undo'], ['inquiries', 'Enquiries', 'chat'], ['chemorders', 'Chemist Orders', 'cart'], ['customers', 'Customers', 'user'], ['chemists', 'Onboard Chemists', 'store'], ['leads', 'Leads', 'store'], ['complaints', 'Complaints', 'alert'], ['tenders', 'Tenders & RC', 'file'], ['team', 'Sales Team', 'user']] },
-    { group: 'Accounts', items: [['ledger', 'Party Ledger', 'book'], ['itc', 'GST / ITC Match', 'file'], ['expenses', 'Expenses & P&L', 'rupee']] },
+    { group: 'Sales', items: [['sales', 'Sales', 'trend'], ['returns', 'Sales Returns', 'undo'], ['inquiries', 'Enquiries', 'chat'], ['chemorders', 'Chemist Orders', 'cart'], ['customers', 'Customers', 'user'], ['chemists', 'Onboard Chemists', 'store'], ['drafts', 'Temporary Bills', 'file'], ['leads', 'Leads', 'store'], ['complaints', 'Complaints', 'alert'], ['tenders', 'Tenders & RC', 'file'], ['team', 'Sales Team', 'user']] },
+    { group: 'Accounts', items: [['ledger', 'Party Ledger', 'book'], ['itc', 'GST / ITC Match', 'file'], ['expenses', 'Expenses & P&L', 'rupee'], ['ewb', 'e-Way Bills', 'truck']] },
     { group: 'Inventory', items: [['stock', 'Stock Details', 'box'], ['products', 'Products & Masters', 'pill'], ['recalls', 'Recalls & NSQ', 'alert']] },
     { group: 'Directory', items: [['hospitals', 'Hospital Directory', 'hospital'], ['doctors', 'Doctors Directory', 'doctor']] },
   { group: 'Purchase', items: [['purchase', 'Purchase', 'cart'], ['billentry', 'Bill Upload / Entry', 'spark'], ['suppliers', 'Supplier Details', 'truck'], ['orders', 'Purchase Orders', 'clipboard'], ['grn', 'Goods Receipt (GRN)', 'check'], ['invoices', 'Purchase Invoices', 'file'], ['preturns', 'Purchase Returns', 'undo'], ['schemes', 'Schemes & Claims', 'spark']] },
@@ -484,6 +485,8 @@
     itc: 'Your purchase bills matched with GSTR-2B — input tax credit at risk',
     team: 'Salesmen and MRs — areas, targets, collections and commission',
     leads: 'New chemists to win — follow-ups and onboarding',
+    drafts: 'Estimates saved without changing stock or accounts — make them final bills later',
+    ewb: 'Bills that need an e-way bill — numbers, validity, vehicle and transporter',
     complaints: 'Complaints from chemists and customers, with reply-by dates',
     tenders: 'Government tenders, EMD and rate contracts',
     expenses: 'Expenses by head and the net profit of each month',
@@ -786,7 +789,7 @@
           { h: 'Party', c: s => `${esc(partyName(s))}<div class="small muted">${esc(partyCity(s))}</div>` },
           { h: 'Type', c: s => pill(s.party.type === 'chemist' ? 'Chemist' : 'Individual') },
           { h: 'Items', r: 1, c: s => s.lines.length },
-          { h: 'Net amount', r: 1, c: s => money(s.total) },
+          { h: 'Net amount', r: 1, c: s => `${money(s.total)}${ewbState(s) === 'Pending' ? `<div>${pill('EWB pending')}</div>` : ''}` },
           { h: 'Received', r: 1, c: s => money(s.paid) },
           { h: 'Balance', r: 1, c: s => `<span class="${balance(s) > 0 ? 'strong' : 'muted'}">${money(balance(s))}</span>` },
           { h: 'Status', c: s => pill(saleStatus(s)) },
@@ -2280,8 +2283,10 @@ Copy text exactly as printed. Use an empty string for anything that is not print
     }
     if (!Array.isArray(d.inquiries)) d.inquiries = [];
     if (!Array.isArray(d.returns)) d.returns = [];
-    ['approvals', 'agentLog', 'reminders', 'purchaseReturns', 'recalls', 'schemes', 'schemeClaims', 'visits', 'gstr2b', 'tempLog', 'auditLog', 'staff', 'expenses', 'complaints', 'leads', 'tenders'].forEach(k => { if (!Array.isArray(d[k])) d[k] = []; });
+    ['approvals', 'agentLog', 'reminders', 'purchaseReturns', 'recalls', 'schemes', 'schemeClaims', 'visits', 'gstr2b', 'tempLog', 'auditLog', 'staff', 'expenses', 'complaints', 'leads', 'tenders', 'saleDrafts'].forEach(k => { if (!Array.isArray(d[k])) d[k] = []; });
     // Delivery tracking (added later): bills made before it count as delivered
+    // e-Way bill tracking (added later): bills made before it are not tracked
+    if (!d.ewbRev) { (d.sales || []).forEach(s => { if (s.ewbRequired === undefined) s.ewbRequired = false; if (!s.ewb && s.total > 50000 && !s.ewbStatus) s.ewbStatus = 'Not tracked'; }); d.ewbRev = 1; }
     if (!d.deliveryRev) { (d.sales || []).forEach(s => { if (!s.delivered) s.delivered = s.date; }); d.deliveryRev = 1; }
     if (d.settings && !d.settings.profile) d.settings.profile = {};
     [d.settings?.firm, ...(d.chemists || []), ...(d.suppliers || [])].forEach(x => {
@@ -2318,12 +2323,12 @@ Copy text exactly as printed. Use an empty string for anything that is not print
   const firmLines = f => [addrText(f), f.phone && `Ph: ${f.phone}`, f.gstin && `GSTIN: ${f.gstin}`, (f.dl1 || f.dl2) && `DL No: ${[f.dl1, f.dl2].filter(Boolean).join(', ')}`, f.fssai && `FSSAI: ${f.fssai}`].filter(Boolean);
 
   // A4 / A5 bill in the layout of a printed pharma bill
-  function billDoc({ title, no, date, partyTitle = '', partyLines = [], metaLines = [], lines, t, paid, isSale = false }) {
+  function billDoc({ title, no, date, partyTitle = '', partyLines = [], metaLines = [], lines, t, paid, isSale = false, copy = '' }) {
     const f = db.settings.firm;
     const slabs = Object.entries(t.slabs || {}).filter(([, s]) => s.taxable).sort((a, b) => b[0] - a[0]);
     const qtyTotal = lines.reduce((x, l) => x + (+l.qty || 0), 0), freeTotal = lines.reduce((x, l) => x + (+l.free || 0), 0);
     return `<div class="bill">
-      <div class="bill-top"><span class="bill-title">${esc(title)}</span>${isSale ? '<span class="bill-copy">Original for recipient</span>' : ''}</div>
+      <div class="bill-top"><span class="bill-title">${esc(title)}</span>${isSale ? `<span class="bill-copy">${esc(copy || 'Original for recipient')}</span>` : ''}</div>
       <div class="bill-head">
         <div class="bill-from">${f.logo ? `<img class="bill-logo" src="${esc(f.logo)}" alt="">` : ''}<div><div class="bill-firm">${esc(f.name)}</div>${firmLines(f).map(x => `<div>${esc(x)}</div>`).join('')}</div></div>
         <div class="bill-meta"><div><span>Bill no.</span><b>${esc(no)}</b></div><div><span>Date</span><b>${fmtDate(date)}</b></div>${metaLines.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
@@ -2402,6 +2407,7 @@ Copy text exactly as printed. Use an empty string for anything that is not print
     const size = printSize();
     return `<div class="paper-bar no-print">
         <div class="seg paper-seg">${Object.entries(PRINT_SIZES).map(([k, v]) => `<label><input type="radio" name="paperSize" value="${k}" ${k === size ? 'checked' : ''}> ${v.label}</label>`).join('')}</div>
+        ${args.isSale && !/ESTIMATE/.test(args.title || '') ? `<select id="copySel" class="copy-sel" aria-label="Which copy">${BILL_COPIES.map(c => `<option ${c === (args.copy || BILL_COPIES[0]) ? 'selected' : ''}>${c}</option>`).join('')}</select>` : ''}
         <span class="small muted" id="paperHint">${esc(PRINT_SIZES[size].hint)}</span>
       </div>
       <div class="paper-wrap"><div class="paper paper-${size}" id="billPaper">${renderBill(args, size)}</div></div>`;
@@ -2473,6 +2479,7 @@ Copy text exactly as printed. Use an empty string for anything that is not print
     const t = billCalc(readSaleLines());
     $('#tGross').textContent = dec(t.gross); $('#tCd').textContent = dec(t.cd); $('#tTd').textContent = dec(t.td);
     $('#tGst').textContent = dec(t.gst); $('#tRo').textContent = dec(t.roundOff); $('#tTot').textContent = money2(t.total);
+    syncEwbBox(t.total);
   }
   function updateSaleSel() {
     const boxes = $$('#lineBody [data-lsel]'); const n = boxes.filter(c => c.checked).length;
@@ -2512,12 +2519,13 @@ Copy text exactly as printed. Use an empty string for anything that is not print
   function saleModal(existing, preset = {}) {
     // When editing, put the bill's stock back first; it is taken again on save (or re-applied on cancel).
     if (existing) existing.lines.forEach(restoreLine);
-    const s = existing || { party: preset.customerId ? { type: 'individual', customerId: preset.customerId } : { type: 'chemist', chemistId: preset.chemistId || '' }, date: todayIso, lines: preset.lines || [], paid: 0, mode: preset.customerId ? 'Cash' : 'Credit' };
+    const s = existing || { party: preset.customerId ? { type: 'individual', customerId: preset.customerId } : { type: 'chemist', chemistId: preset.chemistId || '' }, date: todayIso, lines: preset.lines || [], paid: 0, mode: preset.customerId ? 'Cash' : 'Credit', rx: preset.rx || '', ewbRequired: !!preset.ewbRequired };
     const custOpts = [['', '+ New customer'], ...[...(db.customers || [])].sort((a, b) => a.name.localeCompare(b.name)).map(c => [c.id, `${c.name}${c.phone ? ' — ' + c.phone : ''}`])];
     const chemOpts = [['', 'Select chemist'], ...db.chemists.filter(c => c.status === 'Active' || c.id === s.party.chemistId).map(c => [c.id, `${c.name} — ${c.city}`])];
     const isChem = s.party.type === 'chemist';
     openModal({
-      title: existing ? `Edit sale bill ${existing.no}` : preset.orderId ? `Sale bill for order ${preset.orderId}` : preset.inquiryNo ? `Sale bill for enquiry ${preset.inquiryNo}` : 'New sale bill', size: 'xl', submitLabel: existing ? 'Save changes' : 'Create bill',
+      title: existing ? `Edit sale bill ${existing.no}` : preset.orderId ? `Sale bill for order ${preset.orderId}` : preset.inquiryNo ? `Sale bill for enquiry ${preset.inquiryNo}` : preset.draftNo ? `Final bill for ${preset.draftNo}` : 'New sale bill', size: 'xl',
+      extraFoot: existing || preset.draftNo ? '' : '<div class="foot-left"><button type="button" class="btn" data-p8="sale-draft">Save as temporary bill</button></div>', submitLabel: existing ? 'Save changes' : 'Create bill',
       body: `
         <div class="seg"><label><input type="radio" name="ptype" value="chemist" ${isChem ? 'checked' : ''}> Chemist (B2B)</label><label><input type="radio" name="ptype" value="individual" ${!isChem ? 'checked' : ''}> Individual / walk-in (B2C)</label></div>
         <div class="form-grid g4">
@@ -2541,6 +2549,7 @@ Copy text exactly as printed. Use an empty string for anything that is not print
             <button type="button" class="btn sm primary" data-sbulk>Apply discount</button></div></div>
         <div class="totals wrap"><div>Gross <b id="tGross" class="num">0</b></div><div>Less CD <b id="tCd" class="num">0</b></div><div>Less TD <b id="tTd" class="num">0</b></div><div>GST <b id="tGst" class="num">0</b></div><div>Round off <b id="tRo" class="num">0</b></div><div class="grand">Net <span id="tTot" class="num">₹0</span></div></div>
         <div class="form-grid g4">${field('Payment received (₹)', 'paid', { type: 'number', value: s.paid || 0, attrs: numAttrs() })}</div>
+        <div class="ewb-box"><label class="check-line"><input type="checkbox" name="ewbReq" id="ewbReq" data-user="${s.ewbRequired ? '1' : ''}" ${s.ewbRequired ? 'checked' : ''}> <b>e-Way bill required</b></label> <span class="small muted" id="ewbNote"></span></div>
         <div class="small muted">Stock is taken from the batch you pick (earliest expiry is picked first). Qty is taken before free goods.</div>`,
       onCancel: existing ? () => existing.lines.forEach(deductLine) : null,
       onSubmit: d => {
@@ -2583,22 +2592,25 @@ Copy text exactly as printed. Use an empty string for anything that is not print
         const paid = Math.min(t.total, round2(num(d.paid)));
         if (existing) {
           const hadPay = payList(existing).map(x => ({ ...x })), before = existing.total;
-          Object.assign(existing, { date: d.date, party, lines, ...t, mode: d.mode, rx: type === 'individual' ? String(d.rx || '').trim() : '' });
+          Object.assign(existing, { date: d.date, party, lines, ...t, mode: d.mode, rx: type === 'individual' ? String(d.rx || '').trim() : '', ewbRequired: t.total > ewbLimit() || !!d.ewbReq });
           existing.payments = hadPay; existing.paid = round2(hadPay.reduce((a, x) => a + x.amount, 0));
           adjustPaid(existing, paid, 'Adjusted when the bill was edited');
           auditNote('Sale bill edited', existing.no, { before, amount: t.total, party: partyName(existing), billDate: existing.date });
           return `${existing.no} updated — stock adjusted.`;
         }
-        const no = nextNo('SMS-', db.sales);
-        db.sales.push({ no, date: d.date, party, lines, ...t, paid, payments: paid > 0 ? [{ date: d.date, amount: paid, mode: d.mode === 'Credit' ? 'Cash' : d.mode }] : [], mode: d.mode, ...(type === 'individual' && String(d.rx || '').trim() ? { rx: String(d.rx).trim() } : {}), ...(preset.orderId ? { orderId: preset.orderId } : {}), ...(preset.inquiryNo ? { inquiryNo: preset.inquiryNo } : {}) });
+        const no = nextNo('SMS-', db.sales), ewbReq = t.total > ewbLimit() || !!d.ewbReq;
+        db.sales.push({ no, date: d.date, party, lines, ...t, paid, payments: paid > 0 ? [{ date: d.date, amount: paid, mode: d.mode === 'Credit' ? 'Cash' : d.mode }] : [], mode: d.mode, ...(type === 'individual' && String(d.rx || '').trim() ? { rx: String(d.rx).trim() } : {}), ewbRequired: ewbReq, ...(preset.orderId ? { orderId: preset.orderId } : {}), ...(preset.inquiryNo ? { inquiryNo: preset.inquiryNo } : {}) });
         if (preset.orderId) setOrder(preset.orderId, { status: 'Billed', saleNo: no });
         fireHook('sale.created', { no, date: d.date, party: type === 'chemist' ? chem(d.chemistId)?.name : party.name, total: t.total });
         if (preset.inquiryNo) { const q = db.inquiries.find(x => x.no === preset.inquiryNo); if (q) Object.assign(q, { status: 'Converted', saleNo: no, closedOn: todayIso }); }
         const c = type === 'chemist' ? chem(d.chemistId) : null;
-        return c && chemOutstanding(c.id) > c.creditLimit ? `${no} created. Note: ${c.name} is now above their credit limit.` : `${no} created for ${money(t.total)} — stock deducted.`;
+        if (preset.draftNo) db.saleDrafts = (db.saleDrafts || []).filter(x => x.no !== preset.draftNo);
+        const msg = c && chemOutstanding(c.id) > c.creditLimit ? `${no} created. Note: ${c.name} is now above their credit limit.` : `${no} created for ${money(t.total)} — stock deducted.`;
+        return ewbReq ? `${msg} e-Way bill ${t.total > ewbLimit() ? 'is compulsory' : 'marked as required'} — enter it under e-Way Bills.` : msg;
       },
     });
     $$('#lineBody tr[data-line]').forEach((tr, i) => { if (s.lines[i]) fillBatchOptions(tr, s.lines[i].batchId); });
+    if (preset.orderId) $('#mform').dataset.orderId = preset.orderId;
     recalcSale();
     const showInfo = () => {
       const c = chem($('#f-chemistId').value);
@@ -2717,8 +2729,8 @@ Copy text exactly as printed. Use an empty string for anything that is not print
       : (() => { const cu = custById(s.party.customerId); return { partyTitle: cu?.name || s.party.name, partyLines: [cu && addrText(cu), `Mob: ${cu?.phone || s.party.phone || '—'}`] }; })();
     openModal({
       title: `Sale bill ${s.no}`, size: 'xl',
-      extraFoot: `<div class="foot-left">${balance(s) > 0.5 ? `<button type="button" class="btn gold" data-act="pay-sale" data-id="${s.no}">Record payment</button>` : ''}${printBtn()}<button type="button" class="btn" data-act="edit-sale" data-id="${s.no}">Edit</button></div>`,
-      body: billBody({ title: c && c.gstin ? 'TAX INVOICE' : 'SALE BILL', no: s.no, date: s.date, ...party, metaLines: [['Terms', s.mode || 'Credit'], ['Status', saleStatus(s)], ...(s.returned ? [['Returned', money2(s.returned)]] : []), ...(s.ewb ? [['e-Way bill', s.ewb]] : []), ...(s.vehicle ? [['Vehicle', s.vehicle]] : []), ...(s.irn ? [['IRN', s.irn.length > 24 ? s.irn.slice(0, 12) + '…' + s.irn.slice(-8) : s.irn]] : [])], lines: s.lines, t: s, paid: s.paid, isSale: true }),
+      extraFoot: `<div class="foot-left">${balance(s) > 0.5 ? `<button type="button" class="btn gold" data-act="pay-sale" data-id="${s.no}">Record payment</button>` : ''}${printBtn()}${ewbNeeded(s) || s.ewb ? `<button type="button" class="btn" data-act="ewb-edit" data-id="${s.no}">${s.ewb ? 'e-Way bill' : 'Enter e-way bill'}</button>` : ''}<button type="button" class="btn" data-act="edit-sale" data-id="${s.no}">Edit</button></div>`,
+      body: billBody({ title: c && c.gstin ? 'TAX INVOICE' : 'SALE BILL', no: s.no, date: s.date, ...party, metaLines: [['Terms', s.mode || 'Credit'], ['Status', saleStatus(s)], ...(s.returned ? [['Returned', money2(s.returned)]] : []), ...(s.ewb ? [['e-Way bill', s.ewb], ...(s.ewbValid ? [['EWB valid up to', fmtDate(s.ewbValid)]] : [])] : ewbState(s) === 'Pending' ? [['e-Way bill', 'Pending']] : []), ...(s.vehicle ? [['Vehicle', s.vehicle]] : []), ...(s.transporter ? [['Transporter', s.transporter]] : []), ...(s.irn ? [['IRN', s.irn.length > 24 ? s.irn.slice(0, 12) + '…' + s.irn.slice(-8) : s.irn]] : [])], lines: s.lines, t: s, paid: s.paid, isSale: true }),
     });
   };
   ACTIONS['pay-sale'] = no => {
@@ -3538,7 +3550,9 @@ Copy text exactly as printed. Use an empty string for anything that is not print
       fields: [{ k: 'remindDays', label: 'Remind me if no backup for (days)', type: 'number', def: 7 }, { k: 'driveFolder', label: 'Google Drive folder link (for later)' }] },
     { id: 'demo', name: 'Data & demo mode', icon: 'grid', desc: 'Sample data, reset and starting fresh.', works: 'Works now — see the Data & backups tab.',
       fields: [{ k: 'banner', label: 'Show a note while sample data is loaded', type: 'check', def: true }] },
-    { id: 'einvoice', name: 'GST e-invoice & e-way bill', icon: 'file', desc: 'Required once turnover is above ₹5 crore.', works: 'Saves settings — e-invoice generation is not connected yet.',
+    { id: 'ewaybill', name: 'e-Way Bill portal', icon: 'truck', desc: 'e-Way bills for goods worth more than ₹50,000, or when you tick it on a bill.', works: 'Works now: such bills are marked, the JSON for bulk upload on ewaybillgst.gov.in is made, and the numbers are kept in e-Way Bills. Direct generation needs a GSP account — see “How to connect” on the e-Way Bills page.',
+      fields: [{ k: 'mode', label: 'How to make e-way bills', type: 'select', options: [['json', 'Upload JSON on the portal (no setup)'], ['api', 'Directly through a GSP (API)']], def: 'json' }, { k: 'gstin', label: 'Your GSTIN on the portal' }, { k: 'gsp', label: 'GSP / provider', type: 'select', when: 'api', options: [['', 'Choose…'], ['Masters India', 'Masters India'], ['ClearTax', 'ClearTax'], ['IRIS', 'IRIS'], ['Cygnet', 'Cygnet'], ['TaxPro', 'TaxPro'], ['Other', 'Other']] }, { k: 'env', label: 'Environment', type: 'select', when: 'api', options: [['sandbox', 'Sandbox (testing)'], ['production', 'Production']], def: 'sandbox' }, { k: 'username', label: 'e-Way bill API username', when: 'api' }, { k: 'password', label: 'e-Way bill API password', type: 'secret', when: 'api' }, { k: 'clientId', label: 'GSP client ID', when: 'api' }, { k: 'clientSecret', label: 'GSP client secret', type: 'secret', when: 'api' }] },
+    { id: 'einvoice', name: 'GST e-invoice (IRN)', icon: 'file', desc: 'Required once turnover is above the e-invoice limit (₹5 crore).', works: 'Works now: the e-Invoice & e-Way Bill agent makes the JSON for the IRP portal and keeps the IRN. Direct generation needs a GSP account.',
       fields: [{ k: 'gsp', label: 'GSP / provider' }, { k: 'gstin', label: 'GSTIN' }, { k: 'username', label: 'API username' }, { k: 'password', label: 'API password', type: 'secret' }] },
   ];
   const intDef = id => INT_DEFS.find(d => d.id === id);
@@ -3697,7 +3711,7 @@ Copy text exactly as printed. Use an empty string for anything that is not print
   ACTIONS['hook-del'] = hid => { const c = intCfg('custom'); const h = (c.hooks || []).find(x => x.id === hid); if (!h) return; confirmModal(`Delete ${h.name}?`, 'This cannot be undone.', 'Delete', () => { c.hooks = c.hooks.filter(x => x !== h); if (SERVER) api('PUT', `api/secrets/${encodeURIComponent('custom:' + h.id)}`, { fields: { key: null } }).then(loadSecretMask).catch(() => {}); return `${h.name} deleted.`; }); };
   ACTIONS['hook-test'] = async hid => { save(); try { const r = await api('POST', `api/int/test/${encodeURIComponent('custom:' + hid)}`, {}); toast(r.msg || (r.ok ? 'OK' : 'Failed')); } catch (err) { toast(err.message); } };
   ACTIONS['empty-data'] = () => confirmModal('Start with empty data?', 'All products, stock, chemists, customers, suppliers, bills, orders, returns, enquiries and doctors are removed. Your business details, profile, settings, integrations and the hospital directory are kept. Download a backup first if you may need the sample data. This cannot be undone.', 'Start empty', () => {
-    Object.assign(db, { products: [], batches: [], chemists: [], suppliers: [], sales: [], pos: [], grns: [], pinvoices: [], customers: [], inquiries: [], returns: [], doctors: [], approvals: [], agentLog: [], reminders: [], purchaseReturns: [], recalls: [], schemes: [], schemeClaims: [], visits: [], gstr2b: [], tempLog: [], auditLog: [], staff: [], expenses: [], complaints: [], leads: [], tenders: [] });
+    Object.assign(db, { products: [], batches: [], chemists: [], suppliers: [], sales: [], pos: [], grns: [], pinvoices: [], customers: [], inquiries: [], returns: [], doctors: [], approvals: [], agentLog: [], reminders: [], purchaseReturns: [], recalls: [], schemes: [], schemeClaims: [], visits: [], gstr2b: [], tempLog: [], auditLog: [], staff: [], expenses: [], complaints: [], leads: [], tenders: [], saleDrafts: [] });
     db.settings.demo = false; entry = null; Object.keys(listState).forEach(k => delete listState[k]);
     return 'Data cleared — you are starting fresh.';
   });
@@ -4527,7 +4541,7 @@ Message:
       route: actBtn('route-plan', '', 'Dispatch list', 'ghost'),
       gstr2b: actBtn('gstr2b-import', '', 'Import GSTR-2B', 'ghost') + '<button type="button" class="btn sm ghost" data-nav="itc">ITC match</button>',
       payplan: actBtn('payplan-view', '', 'Payment plan', 'ghost'),
-      gstdocs: actBtn('gstdocs-open', '', 'Documents', 'ghost'),
+      gstdocs: actBtn('gstdocs-open', '', 'Documents', 'ghost') + '<button type="button" class="btn sm ghost" data-nav="ewb">e-Way Bills</button>' + actBtn('ewb-guide', '', 'How to connect', 'ghost'),
       clearance: actBtn('clearance-open', '', 'Clearance list', 'ghost'),
       coldchain: actBtn('temp-log', '', 'Temperature log', 'ghost'),
       supplier: actBtn('supplier-report', '', 'Supplier scores', 'ghost'),
@@ -5371,7 +5385,7 @@ Only include confident matches. A brand name alone is not enough: the ingredient
     let n = 0;
     const body = Object.keys(groups).sort().map(g => `<tr class="ledger-open"><td colspan="8">${esc(g)}</td></tr>${groups[g].map(cid => {
       const ch = chem(cid), bs = D.byChem[cid]; n++;
-      return `<tr><td>${n}</td><td><label class="check-line"><input type="checkbox" class="no-print" name="dl_${esc(cid)}" checked> <b>${esc(ch?.name || cid)}</b></label><div class="small">${esc(addrText(ch) || '')}</div></td><td>${esc(ch?.phone || '')}</td><td>${bs.map(s => esc(s.no)).join(', ')}${bs.some(s => s.lines.some(l => isCold(prod(l.productId)))) ? '<div class="small bad-text">❄ Cold items — pack with ice packs, deliver first</div>' : ''}<div class="small muted">${bs.reduce((a, s) => a + s.lines.length, 0)} line(s) · ${qty(bs.reduce((a, s) => a + s.lines.reduce((b, l) => b + l.qty + (l.free || 0), 0), 0))} units</div></td><td class="r num">${dec(bs.reduce((a, s) => a + s.total, 0))}</td><td class="r num">${dec(Math.max(0, chemOutstanding(cid)))}</td><td></td><td class="no-print">${ch?.phone ? `<button type="button" class="btn sm ghost" data-p4="route-wa" data-id="${esc(cid)}">${icon('chat')}</button>` : ''}</td></tr>`;
+      return `<tr><td>${n}</td><td><label class="check-line"><input type="checkbox" class="no-print" name="dl_${esc(cid)}" checked> <b>${esc(ch?.name || cid)}</b></label><div class="small">${esc(addrText(ch) || '')}</div></td><td>${esc(ch?.phone || '')}</td><td>${bs.map(s => esc(s.no)).join(', ')}${bs.some(s => ewbState(s) === 'Pending') ? `<div class="small bad-text">e-Way bill pending: ${bs.filter(s => ewbState(s) === 'Pending').map(s => esc(s.no)).join(', ')}</div>` : ''}${bs.filter(s => s.ewb).length ? `<div class="small muted">EWB ${bs.filter(s => s.ewb).map(s => esc(s.ewb)).join(', ')}</div>` : ''}${bs.some(s => s.lines.some(l => isCold(prod(l.productId)))) ? '<div class="small bad-text">❄ Cold items — pack with ice packs, deliver first</div>' : ''}<div class="small muted">${bs.reduce((a, s) => a + s.lines.length, 0)} line(s) · ${qty(bs.reduce((a, s) => a + s.lines.reduce((b, l) => b + l.qty + (l.free || 0), 0), 0))} units</div></td><td class="r num">${dec(bs.reduce((a, s) => a + s.total, 0))}</td><td class="r num">${dec(Math.max(0, chemOutstanding(cid)))}</td><td></td><td class="no-print">${ch?.phone ? `<button type="button" class="btn sm ghost" data-p4="route-wa" data-id="${esc(cid)}">${icon('chat')}</button>` : ''}</td></tr>`;
     }).join('')}`).join('');
     openModal({
       title: 'Dispatch list', size: 'xl', submitLabel: 'Mark ticked as delivered',
@@ -5755,7 +5769,7 @@ Only include confident matches. A brand name alone is not enough: the ingredient
   }
 
   // ----- e-Invoice & e-Way Bill -----
-  const gstDocNeeds = (s, c) => { const n = []; if (s.total >= c.ewayLimit && !s.ewb) n.push('e-Way bill'); if (c.einvoice && s.party.type === 'chemist' && chem(s.party.chemistId)?.gstin && !s.irn) n.push('e-Invoice'); return n; };
+  const gstDocNeeds = (s, c) => { const n = []; if (ewbState(s) === 'Pending') n.push('e-Way bill'); if (c.einvoice && s.party.type === 'chemist' && chem(s.party.chemistId)?.gstin && !s.irn) n.push('e-Invoice'); return n; };
   const gstDocBills = c => db.sales.filter(s => s.date >= addDays(todayIso, -c.days) && gstDocNeeds(s, c).length).sort((a, b) => b.date.localeCompare(a.date));
   function ewbJson(sales, veh, km) {
     const f = db.settings.firm, fs = firmState();
@@ -5766,7 +5780,7 @@ Only include confident matches. A brand name alone is not enough: the ingredient
       return { userGstin: f.gstin, supplyType: 'O', subSupplyType: 1, subSupplyDesc: '', docType: 'INV', docNo: s.no, docDate: ddmmyyyy(s.date), fromGstin: f.gstin, fromTrdName: f.name, fromAddr1: (f.address || f.locality || f.name || '').slice(0, 120), fromAddr2: [f.tehsil, f.district].filter(Boolean).join(', '), fromPlace: f.locality || f.city || f.tehsil || '', fromPincode: Number(f.pincode) || 0, fromStateCode: Number(fs), actFromStateCode: Number(fs),
         toGstin: toG, toTrdName: pt?.name || s.party.name || '', toAddr1: (pt?.address || pt?.locality || '').slice(0, 120), toAddr2: [pt?.tehsil, pt?.district].filter(Boolean).join(', '), toPlace: pt?.locality || pt?.city || pt?.tehsil || '', toPincode: Number(pt?.pincode) || 0, toStateCode: Number(ts), actToStateCode: Number(ts), transactionType: 1,
         totalValue: round2(s.taxable), cgstValue: inter ? 0 : round2(tax / 2), sgstValue: inter ? 0 : round2(tax / 2), igstValue: inter ? tax : 0, cessValue: 0, cessNonAdvolValue: 0, otherValue: round2(s.roundOff || 0), totInvValue: round2(s.total),
-        transMode: 1, transDistance: String(Math.round(num(km)) || 0), transporterId: '', transporterName: '', transDocNo: '', transDocDate: '', vehicleNo: String(veh || '').replace(/[\s-]/g, '').toUpperCase(), vehicleType: 'R', itemList };
+        transMode: 1, transDistance: String(Math.round(num(km)) || 0), transporterId: String(s.transporterId || '').toUpperCase(), transporterName: s.transporter || '', transDocNo: '', transDocDate: '', vehicleNo: String(veh || s.vehicle || '').replace(/[\s-]/g, '').toUpperCase(), vehicleType: 'R', itemList };
     }) };
   }
   function einvJson(sales) {
@@ -5829,6 +5843,7 @@ Only include confident matches. A brand name alone is not enough: the ingredient
   function runGstDocsAgent() {
     const c = agentCfg('gstdocs'); const keep = new Set(); let made = 0;
     const bills = gstDocBills(c);
+    db.sales.filter(s => ewbState(s) === 'Generated' && s.ewbValid && daysFrom(s.ewbValid) <= 0 && !s.delivered).forEach(s => { made += p4Add('gstdocs', keep, { key: 'ewb:valid:' + s.no, kind: 'info', title: `e-Way bill of ${s.no} runs out ${s.ewbValid === todayIso ? 'today' : 'on ' + fmtDate(s.ewbValid)} — not delivered yet`, detail: [`${partyName(s)} · ${s.ewb}`, 'Extend it on the portal (from 8 hours before to 8 hours after it runs out), or deliver today.'], payload: { act: ['ewb-edit', s.no] } }); });
     if (bills.length) made += p4Add('gstdocs', keep, { key: 'gstdocs', kind: 'gstdocs', title: `${bills.length} bill(s) need an e-way bill${c.einvoice ? ' or e-invoice' : ''}`, detail: bills.slice(0, 5).map(s => `${s.no} · ${partyName(s)} · ${money(s.total)} · ${gstDocNeeds(s, c).join(', ')}`), payload: {} });
     closeStale('gstdocs', keep);
     return { made, summary: `${bills.length} bill(s) need documents` };
@@ -7023,6 +7038,185 @@ Only include confident matches. A brand name alone is not enough: the ingredient
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-p7]'); if (!b) return;
     ({ 'bk-now': () => backupAction('now'), 'bk-dl': () => backupAction('dl', b.dataset.id), 'bk-restore': () => backupAction('restore', b.dataset.id) })[b.dataset.p7]?.();
+  });
+
+  // =====================================================================
+  // e-Way bills on sale bills, bill copies (original / duplicate / triplicate) and temporary bills
+  // =====================================================================
+  const ewbLimit = () => num(agentCfg('gstdocs').ewayLimit) || 50000;
+  // Above the limit an e-way bill is compulsory; below it, only when it was ticked on the bill
+  const ewbNeeded = s => s.ewbStatus === 'Not needed' && !(s.total > ewbLimit()) ? false : (s.total > ewbLimit() || !!s.ewbRequired);
+  const ewbState = s => !ewbNeeded(s) ? 'Not needed' : s.ewbStatus === 'Not tracked' && !s.ewb ? 'Not tracked' : s.ewbStatus === 'Cancelled' ? 'Cancelled' : s.ewb ? (s.ewbValid && s.ewbValid < todayIso ? 'Expired' : 'Generated') : 'Pending';
+  function syncEwbBox(total) {
+    const cb = $('#ewbReq'), note = $('#ewbNote'); if (!cb) return;
+    if (total > ewbLimit()) { cb.checked = true; cb.disabled = true; note.textContent = `Compulsory — this bill is above ${money(ewbLimit())}.`; }
+    else { if (cb.disabled) { cb.disabled = false; cb.checked = cb.dataset.user === '1'; } note.textContent = `Optional below ${money(ewbLimit())} — tick it if this consignment needs one (goods sent together with other bills, going to another state, or the transporter asks).`; }
+  }
+  const ewbValidity = (from, km) => from ? addDays(from, Math.max(1, Math.ceil((num(km) || 1) / 200))) : '';
+  function ewbModal(no) {
+    const s = db.sales.find(x => x.no === no); if (!s) return;
+    const must = s.total > ewbLimit(), cur = s.ewbStatus && s.ewbStatus !== 'Not needed' ? s.ewbStatus : !ewbNeeded(s) ? 'Not needed' : s.ewb ? 'Generated' : 'Pending';
+    openModal({
+      title: `e-Way bill — ${s.no}`, size: 'lg', submitLabel: 'Save',
+      extraFoot: `<div class="foot-left"><button type="button" class="btn" data-p8="ewb-json" data-id="${esc(s.no)}">JSON for the portal</button></div>`,
+      body: `${detailGrid([['Party', esc(partyName(s))], ['Bill', `${esc(s.no)} · ${fmtDate(s.date)}`], ['Value (with GST)', money2(s.total)], ['e-Way bill', must ? `Compulsory — above ${money(ewbLimit())}` : s.ewbRequired ? 'Ticked on the bill' : 'Not needed (below the limit)']])}
+        <div class="form-grid">
+          ${field('e-Way bill no. (12 digits)', 'ewb', { value: s.ewb || '', attrs: 'inputmode="numeric" maxlength="12" placeholder="e.g. 381012345678"' })}
+          ${field('Generated on', 'ewbDate', { type: 'date', value: s.ewbDate || todayIso, attrs: `max="${todayIso}"` })}
+          ${field('Distance (km)', 'ewbKm', { type: 'number', value: s.ewbKm || '', attrs: numAttrs('1') })}
+          ${field('Valid up to (empty = from distance)', 'ewbValid', { type: 'date', value: s.ewbValid || '' })}
+          ${field('Vehicle no.', 'vehicle', { value: s.vehicle || agentCfg('gstdocs').vehicle || '', attrs: 'placeholder="HP24A1234"' })}
+          ${field('Transporter name', 'transporter', { value: s.transporter || '' })}
+          ${field('Transporter ID (GSTIN / TRANSIN)', 'transporterId', { value: s.transporterId || '', attrs: 'maxlength="15"' })}
+          ${field('Status', 'ewbStatus', { value: cur, options: must ? ['Pending', 'Generated', 'Cancelled'] : ['Pending', 'Generated', 'Cancelled', 'Not needed'] })}
+        </div>
+        <div class="small muted">An e-way bill is valid for 1 day per 200 km, up to midnight of the last day. If the goods do not move, cancel it on the portal within 24 hours and set the status to Cancelled. Part B (vehicle) can be added later on the portal, before the goods move.</div>`,
+      onSubmit: d => {
+        const ewb = String(d.ewb || '').replace(/\s/g, '');
+        if (ewb && !/^\d{12}$/.test(ewb)) { toast('The e-way bill number has 12 digits.'); return false; }
+        const tid = String(d.transporterId || '').trim().toUpperCase();
+        if (tid && tid.length !== 15) { toast('Transporter ID is 15 characters (GSTIN or TRANSIN).'); return false; }
+        let st = d.ewbStatus; if (ewb && st === 'Pending') st = 'Generated'; if (st === 'Generated' && !ewb) { toast('Enter the e-way bill number, or keep the status Pending.'); return false; }
+        Object.assign(s, { ewb, ewbDate: ewb ? d.ewbDate || todayIso : '', ewbKm: Math.round(num(d.ewbKm)) || 0, vehicle: String(d.vehicle || '').replace(/[\s-]/g, '').toUpperCase(), transporter: String(d.transporter || '').trim(), transporterId: tid, ewbStatus: st });
+        s.ewbValid = ewb ? (d.ewbValid || ewbValidity(s.ewbDate, s.ewbKm)) : '';
+        if (st === 'Not needed') s.ewbRequired = false; else if (!must) s.ewbRequired = true;
+        logAgent('gstdocs', `${s.no}: e-way bill ${st.toLowerCase()}${ewb ? ' ' + ewb : ''}`);
+        return `${s.no}: e-way bill ${st === 'Generated' ? `${ewb} saved${s.ewbValid ? ` — valid up to ${fmtDate(s.ewbValid)}` : ''}` : st.toLowerCase()}.`;
+      },
+    });
+  }
+  function ewbJsonOne(no) {
+    const s = db.sales.find(x => x.no === no); if (!s) return;
+    if (!db.settings.firm.gstin) { toast('Add your firm’s GSTIN in Settings first.'); return; }
+    const veh = $('#f-vehicle')?.value || s.vehicle || '', tid = $('#f-transporterId')?.value || s.transporterId || '', km = $('#f-ewbKm')?.value || s.ewbKm || 0;
+    if (!String(veh).trim() && !String(tid).trim()) { toast('Enter the vehicle number, or the transporter ID if the transporter will add the vehicle.'); return; }
+    const j = ewbJson([{ ...s, transporterId: tid, transporter: $('#f-transporter')?.value || s.transporter || '' }], veh, km);
+    downloadText(`ewaybill-${s.no}.json`, JSON.stringify(j, null, 1), 'application/json');
+    logAgent('gstdocs', `e-Way bill JSON for ${s.no} downloaded`);
+  }
+  ACTIONS['ewb-edit'] = no => ewbModal(no);
+  ACTIONS['ewb-guide'] = () => openModal({
+    title: 'How to connect the e-Way Bill portal', size: 'lg',
+    extraFoot: '<div class="foot-left"><button type="button" class="btn" data-act="int-config" data-id="ewaybill">e-Way Bill settings</button></div>',
+    body: `<div class="card-title" style="font-size:15px">1. Without any setup (start here)</div>
+      <ol class="small" style="margin:0 0 6px 18px;padding:0;line-height:1.7">
+        <li>Register your GSTIN once on <b>ewaybillgst.gov.in</b> (e-Way Bill Registration — OTP on the mobile registered with GST).</li>
+        <li>In this app, every bill above ${money(ewbLimit())} — and every bill where you tick “e-Way bill required” — shows as <b>Pending</b> under <b>e-Way Bills</b>.</li>
+        <li>Fill the vehicle number (or the transporter ID), tick the bills and download the <b>JSON</b>.</li>
+        <li>On the portal: <b>e-Waybill → Generate Bulk</b> → choose the JSON file → Upload and generate. Try one bill first.</li>
+        <li>Copy each 12-digit e-way bill number back into the bill (<b>Details</b>). It prints on the bill and the dispatch list, and the agent warns before it runs out.</li>
+      </ol>
+      <div class="card-title" style="font-size:15px">2. Directly from the app (API through a GSP)</div>
+      <ol class="small" style="margin:0 0 6px 18px;padding:0;line-height:1.7">
+        <li>The government gives API access only through a <b>GST Suvidha Provider (GSP)</b> — a paid service (for example Masters India, ClearTax, IRIS, Cygnet, TaxPro).</li>
+        <li>On ewaybillgst.gov.in: <b>Registration → For GSP</b> → pick your GSP and create an API username and password.</li>
+        <li>From the GSP, get the client ID and client secret (they also give a sandbox for testing).</li>
+        <li>Enter all of them in <b>Settings → Integrations → e-Way Bill portal</b> with “Directly through a GSP”. The keys are kept only on the server.</li>
+        <li>Each GSP’s API is different, so generating straight from the app is switched on once your GSP is chosen and connected. Until then keep using the JSON upload — the details you save are ready for it.</li>
+      </ol>
+      <div class="small muted">Rules in short: needed when goods worth more than ₹50,000 (with GST) move; valid 1 day per 200 km; can be cancelled within 24 hours; the driver must carry the e-way bill number (printed on the bill).</div>`,
+  });
+  VIEWS.ewb = () => {
+    const rows = db.sales.filter(s => ewbNeeded(s) || s.ewb || s.ewbStatus);
+    const pend = rows.filter(s => ewbState(s) === 'Pending'), m = todayIso.slice(0, 7);
+    const expiring = rows.filter(s => ewbState(s) === 'Generated' && s.ewbValid && daysFrom(s.ewbValid) <= 1 && !s.delivered);
+    const w = intCfg('ewaybill');
+    return `
+      <div class="grid g-4">
+        ${kpi('Pending e-way bills', qty(pend.length), `Worth ${compact(pend.reduce((a, s) => a + s.total, 0))}`)}
+        ${kpi('Made this month', qty(rows.filter(s => s.ewb && (s.ewbDate || '').slice(0, 7) === m).length), `Limit ${money(ewbLimit())}`)}
+        ${kpi('Running out', qty(expiring.length), 'Validity ends today or tomorrow, not delivered')}
+        ${kpi('Connection', w.enabled && w.mode === 'api' ? 'GSP (API)' : 'JSON upload', w.enabled && w.mode === 'api' ? esc(w.gsp || 'GSP details saved') : 'Works without setup')}
+      </div>
+      ${useList({
+        key: 'ewb', title: 'e-Way Bills',
+        actions: `${actBtn('ewb-guide', '', 'How to connect', 'ghost')}${actBtn('gstdocs-open', '', icon('upload') + 'Bulk JSON', 'primary')}`,
+        tabs: [{ id: 'Pending', label: 'Pending', filter: s => ewbState(s) === 'Pending' }, { id: 'Generated', label: 'Made', filter: s => ewbState(s) === 'Generated' }, { id: 'exp', label: 'Running out', filter: s => expiring.includes(s) }, { id: 'Expired', label: 'Expired', filter: s => ewbState(s) === 'Expired' }, { id: 'Cancelled', label: 'Cancelled', filter: s => ewbState(s) === 'Cancelled' }, { id: 'all', label: 'All' }],
+        rows: () => [...rows].sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)),
+        text: s => [s.no, partyName(s), s.ewb, s.vehicle, s.transporter].join(' '),
+        empty: `No bills need an e-way bill yet. Bills above ${money(ewbLimit())}, and bills where you tick “e-Way bill required”, come here.`,
+        columns: [
+          { h: 'Bill', c: s => `<a href="#" data-act="view-sale" data-id="${esc(s.no)}" class="strong">${esc(s.no)}</a><div class="small muted">${fmtDate(s.date)}</div>` },
+          { h: 'Party', c: s => `${esc(partyName(s))}<div class="small muted">${esc(partyOf(s)?.gstin || 'Unregistered')}</div>` },
+          { h: 'Value', r: 1, c: s => `${money(s.total)}<div class="small muted">${s.total > ewbLimit() ? 'above limit' : 'ticked'}</div>` },
+          { h: 'Status', c: s => pill(ewbState(s)) },
+          { h: 'e-Way bill', c: s => s.ewb ? `<span class="strong">${esc(s.ewb)}</span><div class="small muted">${fmtD(s.ewbDate)}${s.ewbKm ? ` · ${s.ewbKm} km` : ''}</div>` : '—' },
+          { h: 'Valid up to', c: s => s.ewbValid ? `<span class="${daysFrom(s.ewbValid) <= 1 && !s.delivered ? 'bad-text strong' : ''}">${fmtDate(s.ewbValid)}</span>` : '—' },
+          { h: 'Vehicle / transporter', c: s => `<span class="small">${esc([s.vehicle, s.transporter].filter(Boolean).join(' · ') || '—')}</span>` },
+          { h: '', c: s => rowActs(actBtn('ewb-edit', s.no, s.ewb ? 'Details' : 'Enter number', s.ewb ? 'ghost' : 'primary')) },
+        ],
+      })}`;
+  };
+
+  // Bill copies: the GST rules ask for an original (buyer), a duplicate (transporter) and a triplicate (supplier);
+  // a reprint can be marked as a duplicate copy
+  const BILL_COPIES = ['Original for recipient', 'Duplicate for transporter', 'Triplicate for supplier', 'Duplicate copy (reprint)'];
+
+  // Temporary bills (estimates): saved without touching stock or accounts, made into a real bill later
+  function saveSaleDraft() {
+    const form = $('#mform'); if (!form) return;
+    const d = Object.fromEntries(new FormData(form).entries()), lines = readSaleLines();
+    if (!lines.length) { toast('Add at least one item with a quantity.'); return; }
+    let party;
+    if (d.ptype === 'chemist') { if (!d.chemistId) { toast('Choose a chemist.'); return; } party = { type: 'chemist', chemistId: d.chemistId }; }
+    else {
+      let cu = custById(d.customerId);
+      if (!cu) {
+        const nm = String(d.cname || '').trim(); if (!nm) { toast('Choose the customer, or type the new customer’s name.'); return; }
+        const ph = String(d.cphone || '').trim(); cu = (ph && db.customers.find(x => x.phone === ph)) || null;
+        if (!cu) { cu = { id: nextId('U', db.customers), name: nm, phone: ph, joined: todayIso }; db.customers.push(cu); }
+      }
+      party = { type: 'individual', customerId: cu.id, name: cu.name, phone: cu.phone };
+    }
+    const t = billCalc(lines), no = nextNum('TMP-', db.saleDrafts, 1001);
+    db.saleDrafts.unshift({ no, date: d.date || todayIso, created: new Date().toISOString(), party, lines, ...t, mode: d.mode, rx: String(d.rx || '').trim(), ewbRequired: t.total > ewbLimit() || !!d.ewbReq, orderId: form.dataset.orderId || '' });
+    logAgent('manual', `${no} saved as a temporary bill for ${party.type === 'chemist' ? chem(party.chemistId)?.name : party.name}`);
+    closeModal(false); refresh();
+    toast(`${no} saved as a temporary bill — stock and accounts are not changed. Make the final bill from Temporary Bills.`);
+  }
+  const draftByNo = no => (db.saleDrafts || []).find(x => x.no === no);
+  const draftShort = x => x.lines.filter(l => { const b = batchById(l.batchId); return !b || b.blocked || avail(b) < l.qty + (l.free || 0) || expDays(b.expiry) < 0; });
+  ACTIONS['draft-view'] = no => {
+    const x = draftByNo(no); if (!x) return;
+    const c = x.party.type === 'chemist' ? chem(x.party.chemistId) : null, cu = c ? null : custById(x.party.customerId);
+    openModal({
+      title: `Temporary bill ${x.no}`, size: 'xl',
+      extraFoot: `<div class="foot-left">${printBtn()}<button type="button" class="btn primary" data-act="draft-bill" data-id="${esc(x.no)}">Make final bill</button></div>`,
+      body: billBody({ title: 'ESTIMATE — TEMPORARY BILL', copy: 'Not a tax invoice', no: x.no, date: x.date, partyTitle: c ? `M/S ${c.name}` : cu?.name || x.party.name, partyLines: c ? [addrText(c), `GSTIN: ${c.gstin || '—'}`, `Mob: ${c.phone}`] : [cu && addrText(cu), `Mob: ${cu?.phone || x.party.phone || '—'}`], metaLines: [['Type', 'Estimate — stock not deducted']], lines: x.lines, t: x, isSale: true }),
+    });
+  };
+  ACTIONS['draft-bill'] = no => {
+    const x = draftByNo(no); if (!x) return;
+    const keep = l => ({ productId: l.productId, batchId: l.batchId, qty: l.qty, free: l.free || 0, rate: l.rate, cd: l.cd, td: l.td });
+    const preset = x.party.type === 'chemist' ? { chemistId: x.party.chemistId } : { customerId: x.party.customerId };
+    saleModal(null, { ...preset, lines: x.lines.map(keep), draftNo: x.no, orderId: x.orderId || undefined, ewbRequired: x.ewbRequired, rx: x.rx });
+    const short = draftShort(x); if (short.length) toast(`${short.length} line(s) no longer have enough stock in their batch — change the batch or quantity.`);
+  };
+  ACTIONS['draft-del'] = no => { const x = draftByNo(no); if (!x) return; confirmModal(`Delete ${x.no}?`, 'The temporary bill is removed. Stock and accounts were never changed by it.', 'Delete', () => { db.saleDrafts = db.saleDrafts.filter(y => y !== x); return `${x.no} deleted.`; }); };
+  VIEWS.drafts = () => `
+    ${useList({
+      key: 'drafts', title: 'Temporary bills',
+      actions: actBtn('new-sale', '', icon('plus') + 'New bill', 'primary'),
+      rows: () => [...(db.saleDrafts || [])].sort((a, b) => b.created.localeCompare(a.created)),
+      text: x => [x.no, x.party.type === 'chemist' ? chem(x.party.chemistId)?.name : x.party.name, ...x.lines.map(l => prod(l.productId)?.name)].join(' '),
+      empty: 'No temporary bills. In a new sale bill, press “Save as temporary bill” to keep an estimate without changing stock or accounts.',
+      columns: [
+        { h: 'No.', c: x => `<span class="strong">${esc(x.no)}</span><div class="small muted">${fmtDate(x.date)}</div>` },
+        { h: 'Party', c: x => esc(x.party.type === 'chemist' ? chem(x.party.chemistId)?.name || '—' : x.party.name || custById(x.party.customerId)?.name || '—') },
+        { h: 'Items', r: 1, c: x => x.lines.length },
+        { h: 'Amount', r: 1, c: x => money(x.total) },
+        { h: 'Stock now', c: x => { const n = draftShort(x).length; return n ? pill(`Short ${n}`) : pill('In stock'); } },
+        { h: 'e-Way bill', c: x => x.total > ewbLimit() ? pill('Compulsory') : x.ewbRequired ? 'Ticked' : '—' },
+        { h: '', c: x => rowActs(actBtn('draft-view', x.no, 'View / print', 'ghost'), actBtn('draft-bill', x.no, 'Make final bill', 'primary'), actBtn('draft-del', x.no, 'Delete', 'ghost danger')) },
+      ],
+    })}`;
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-p8]'); if (!b) return;
+    ({ 'ewb-json': () => ewbJsonOne(b.dataset.id), 'sale-draft': saveSaleDraft })[b.dataset.p8]?.();
+  });
+  document.addEventListener('change', e => {
+    if (e.target.id === 'ewbReq') e.target.dataset.user = e.target.checked ? '1' : '';
+    if (e.target.id === 'copySel' && currentBill) { currentBill.copy = e.target.value; const el = $('#billPaper'); if (el) el.innerHTML = renderBill(currentBill, printSize()); }
   });
 
   // Chemist orders
